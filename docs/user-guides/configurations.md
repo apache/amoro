@@ -74,6 +74,8 @@ Self-optimizing configurations are applicable to both Iceberg Format and Mixed s
 The filter can also use time functions. It selects whole partitions, so put the condition on a partition column and leave out the partitions still being written:
 
 - `CURRENT_DATE`, `CURRENT_TIME` (AMS time zone) and `CURRENT_TIMESTAMP` with `INTERVAL`, e.g. `event_time < CURRENT_TIMESTAMP - INTERVAL '1' DAY` for `days(event_time)` partitions
+- `CURRENT_TIMESTAMP AT TIME ZONE '<zone>'` for the wall-clock time of a zone, e.g. `dt < CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul' - INTERVAL '1' DAY` for a DATE partition `dt`. A timestamp column without time zone is compared as wall-clock time, UTC unless AT TIME ZONE is given
+- `DATE_FORMAT(expression, pattern)` with a Java DateTimeFormatter pattern for string partitions, e.g. `dt < DATE_FORMAT(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul' - INTERVAL '1' DAY, 'yyyyMMdd')`
 
 ## Data-cleaning configuratio
 Data-cleaning configurations are applicable to both Iceberg Format and Mixed streaming Format.
