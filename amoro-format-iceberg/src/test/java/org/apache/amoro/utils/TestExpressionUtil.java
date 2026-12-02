@@ -164,6 +164,19 @@ public class TestExpressionUtil {
             "column_a = " + sqlValue + " OR column_b = " + sqlValue, fields));
   }
 
+  @Test
+  public void testConvertSqlToIcebergExpressionWithParentheses() {
+    List<Types.NestedField> fields = new ArrayList<>();
+    fields.add(Types.NestedField.optional(1, "column_a", Types.IntegerType.get()));
+    fields.add(Types.NestedField.optional(2, "column_b", Types.IntegerType.get()));
+    assertEqualExpressions(
+        Expressions.or(
+            Expressions.lessThan("column_a", 1),
+            Expressions.and(Expressions.equal("column_a", 1), Expressions.lessThan("column_b", 2))),
+        convertSqlFilterToIcebergExpression(
+            "column_a < 1 OR (column_a = 1 AND column_b < 2)", fields));
+  }
+
   private void assertEqualExpressions(Expression exp1, Expression exp2) {
     Assert.assertEquals(exp1.toString(), exp2.toString());
   }
