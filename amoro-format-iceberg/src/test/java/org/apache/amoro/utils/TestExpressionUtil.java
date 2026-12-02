@@ -34,6 +34,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
@@ -44,6 +45,10 @@ import java.util.List;
 public class TestExpressionUtil {
 
   private static final ZoneId LOS_ANGELES = ZoneId.of("America/Los_Angeles");
+
+  private static DateTimeExpressionEvaluator at(String instant) {
+    return new DateTimeExpressionEvaluator(Clock.fixed(Instant.parse(instant), LOS_ANGELES));
+  }
 
   @Test
   public void testConvertSqlToIcebergExpression() {
@@ -239,7 +244,7 @@ public class TestExpressionUtil {
             "NOT (ts > CURRENT_TIMESTAMP - INTERVAL '3' HOUR)", fields, evaluator));
 
     assertRejected(
-        "ts < NOW()", fields, UnsupportedOperationException.class, "Unsupported expression");
+        "ts < NOW()", fields, UnsupportedOperationException.class, "Unsupported function");
     assertRejected(
         "ts < CURRENT_DATE - 1",
         fields,
@@ -274,6 +279,83 @@ public class TestExpressionUtil {
             "ts > CURRENT_TIMESTAMP - INTERVAL '1' HOUR AND ts < CURRENT_TIMESTAMP",
             fields,
             evaluator));
+  }
+
+  @Test
+  public void testConvertSqlToIcebergExpressionWithDateFormat() {
+    List<Types.NestedField> fields = new ArrayList<>();
+    fields.add(Types.NestedField.optional(1, "dt", Types.StringType.get()));
+    fields.add(Types.NestedField.optional(2, "hr", Types.StringType.get()));
+    DateTimeExpressionEvaluator evaluator = at("2026-09-30T03:00:00Z");
+    String seoul = "CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul'";
+
+    assertEqualExpressions(
+        Expressions.lessThan("dt", "20260929"),
+        convertSqlFilterToIcebergExpression(
+            "dt < DATE_FORMAT(" + seoul + " - INTERVAL '1' DAY, 'yyyyMMdd')", fields, evaluator));
+
+    assertEqualExpressions(
+        Expressions.or(
+            Expressions.lessThan("dt", "2026-09-30"),
+            Expressions.and(
+                Expressions.equal("dt", "2026-09-30"), Expressions.lessThan("hr", "10"))),
+        convertSqlFilterToIcebergExpression(
+            "dt < DATE_FORMAT("
+                + seoul
+                + " - INTERVAL '2' HOUR, 'yyyy-MM-dd')"
+                + " OR (dt = DATE_FORMAT("
+                + seoul
+                + " - INTERVAL '2' HOUR, 'yyyy-MM-dd')"
+                + " AND hr < DATE_FORMAT("
+                + seoul
+                + " - INTERVAL '2' HOUR, 'HH'))",
+            fields,
+            evaluator));
+
+    assertEqualExpressions(
+        Expressions.in("dt", "20260929", "20260928"),
+        convertSqlFilterToIcebergExpression(
+            "dt IN (DATE_FORMAT("
+                + seoul
+                + " - INTERVAL '1' DAY, 'yyyyMMdd'),"
+                + " DATE_FORMAT("
+                + seoul
+                + " - INTERVAL '2' DAY, 'yyyyMMdd'))",
+            fields,
+            evaluator));
+    Assert.assertThrows(
+        IllegalArgumentException.class,
+        () -> convertSqlFilterToIcebergExpression("dt < CURRENT_DATE", fields, evaluator));
+  }
+
+  @Test
+  public void testConvertSqlToIcebergExpressionWithAtTimeZone() {
+    List<Types.NestedField> fields = new ArrayList<>();
+    fields.add(Types.NestedField.optional(1, "ts", Types.TimestampType.withoutZone()));
+    fields.add(Types.NestedField.optional(2, "tstz", Types.TimestampType.withZone()));
+    fields.add(Types.NestedField.optional(3, "t", Types.TimeType.get()));
+    fields.add(Types.NestedField.optional(4, "d", Types.DateType.get()));
+    DateTimeExpressionEvaluator evaluator = at("2026-09-30T03:00:00Z");
+    String seoul = "CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul'";
+
+    assertEqualExpressions(
+        Expressions.lessThan(
+            "ts", LocalDateTime.of(2026, 9, 30, 9, 0).toEpochSecond(ZoneOffset.UTC) * 1_000_000L),
+        convertSqlFilterToIcebergExpression(
+            "ts < " + seoul + " - INTERVAL '3' HOUR", fields, evaluator));
+    assertEqualExpressions(
+        Expressions.lessThan("t", LocalTime.of(12, 0).getLong(ChronoField.MICRO_OF_DAY)),
+        convertSqlFilterToIcebergExpression("t < " + seoul, fields, evaluator));
+    assertRejected("tstz < " + seoul, fields, IllegalArgumentException.class, "wall-clock time");
+
+    DateTimeExpressionEvaluator utcEvening = at("2026-09-29T20:00:00Z");
+    assertEqualExpressions(
+        Expressions.lessThan("d", LocalDate.of(2026, 9, 30).toEpochDay()),
+        convertSqlFilterToIcebergExpression("d < " + seoul, fields, utcEvening));
+    assertEqualExpressions(
+        Expressions.lessThan("d", LocalDate.of(2026, 9, 29).toEpochDay()),
+        convertSqlFilterToIcebergExpression(
+            "d < CURRENT_TIMESTAMP AT TIME ZONE 'UTC'", fields, utcEvening));
   }
 
   private void assertRejected(

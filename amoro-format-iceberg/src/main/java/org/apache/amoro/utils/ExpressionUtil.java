@@ -19,6 +19,7 @@
 package org.apache.amoro.utils;
 
 import net.sf.jsqlparser.expression.DoubleValue;
+import net.sf.jsqlparser.expression.Function;
 import net.sf.jsqlparser.expression.LongValue;
 import net.sf.jsqlparser.expression.NotExpression;
 import net.sf.jsqlparser.expression.Parenthesis;
@@ -56,6 +57,7 @@ import java.sql.Time;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.time.temporal.ChronoField;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -319,6 +321,9 @@ public class ExpressionUtil {
       case BOOLEAN:
         return Boolean.valueOf(((Column) expr).getColumnName());
       case STRING:
+        if (expr instanceof Function) {
+          return evaluator.evaluate(expr);
+        }
         return ((StringValue) expr).getValue();
       case INTEGER:
       case LONG:
@@ -348,6 +353,8 @@ public class ExpressionUtil {
           return ((java.time.LocalDate) value).toEpochDay();
         } else if (value instanceof OffsetDateTime) {
           return ((OffsetDateTime) value).toLocalDate().toEpochDay();
+        } else if (value instanceof ZonedDateTime) {
+          return ((ZonedDateTime) value).toLocalDate().toEpochDay();
         }
         break;
       case TIME:
@@ -357,6 +364,8 @@ public class ExpressionUtil {
           return ((java.time.LocalTime) value).getLong(ChronoField.MICRO_OF_DAY);
         } else if (value instanceof OffsetDateTime) {
           return ((OffsetDateTime) value).toLocalTime().getLong(ChronoField.MICRO_OF_DAY);
+        } else if (value instanceof ZonedDateTime) {
+          return ((ZonedDateTime) value).toLocalTime().getLong(ChronoField.MICRO_OF_DAY);
         }
         break;
       case TIMESTAMP:
@@ -371,6 +380,15 @@ public class ExpressionUtil {
           return timestamp * 1_000_000L;
         } else if (value instanceof OffsetDateTime) {
           return ((OffsetDateTime) value).toEpochSecond() * 1_000_000L;
+        } else if (value instanceof ZonedDateTime) {
+          if (column.type().equals(Types.TimestampType.withZone())) {
+            throw new IllegalArgumentException(
+                value
+                    + " is a wall-clock time and can not be compared with column type: "
+                    + column.type());
+          }
+          return ((ZonedDateTime) value).toLocalDateTime().toEpochSecond(ZoneOffset.ofHours(0))
+              * 1_000_000L;
         }
         break;
       default:

@@ -32,6 +32,7 @@ import java.time.OffsetDateTime;
 import java.time.Period;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 
 public class TestDateTimeExpressionEvaluator {
 
@@ -104,6 +105,80 @@ public class TestDateTimeExpressionEvaluator {
     assertInterval("interval '3' hour", Duration.ofHours(3));
     assertInterval("interval 3 hour", Duration.ofHours(3));
     assertInterval("interval '3 hour'", Duration.ofHours(3));
+  }
+
+  @Test
+  public void testAtTimeZone() throws Exception {
+    DateTimeExpressionEvaluator evaluator = at("2026-09-29T20:00:00Z");
+    ZoneId seoul = ZoneId.of("Asia/Seoul");
+    Assertions.assertEquals(
+        ZonedDateTime.of(2026, 9, 30, 5, 0, 0, 0, seoul),
+        evaluator.evaluate(parse("current_timestamp at time zone 'Asia/Seoul'")));
+    Assertions.assertEquals(
+        ZonedDateTime.of(2026, 9, 29, 5, 0, 0, 0, seoul),
+        evaluator.evaluate(
+            parse("current_timestamp at time zone 'Asia/Seoul' - interval '1' day")));
+    Assertions.assertEquals(
+        ZonedDateTime.of(2026, 9, 30, 8, 0, 0, 0, seoul),
+        evaluator.evaluate(
+            parse("current_timestamp at time zone 'Asia/Seoul' + interval '3' hour")));
+    Assertions.assertEquals(
+        ZonedDateTime.of(2026, 9, 29, 5, 0, 0, 0, seoul),
+        evaluator.evaluate(
+            parse("(current_timestamp - interval '1' day) at time zone 'Asia/Seoul'")));
+    Assertions.assertEquals(
+        ZonedDateTime.of(2026, 9, 29, 20, 0, 0, 0, ZoneId.of("UTC")),
+        evaluator.evaluate(parse("current_timestamp at time zone 'UTC'")));
+
+    assertUnsupported("current_date at time zone 'Asia/Seoul'");
+    assertUnsupported("current_timestamp at time zone current_date");
+  }
+
+  @Test
+  public void testAtTimeZoneAcrossDaylightSavingTime() throws Exception {
+    String twoHoursAgo =
+        "date_format(current_timestamp at time zone 'America/Los_Angeles' - interval '2' hour,"
+            + " 'yyyy-MM-dd HH:mm')";
+    Assertions.assertEquals(
+        "2026-03-08 00:30", at("2026-03-08T10:30:00Z").evaluate(parse(twoHoursAgo)));
+    Assertions.assertEquals(
+        "2026-11-01 00:30", at("2026-11-01T09:30:00Z").evaluate(parse(twoHoursAgo)));
+  }
+
+  @Test
+  public void testDateFormat() throws Exception {
+    DateTimeExpressionEvaluator evaluator = at("2026-09-30T03:00:00Z");
+    Assertions.assertEquals(
+        "20260929",
+        evaluator.evaluate(
+            parse(
+                "date_format(current_timestamp at time zone 'Asia/Seoul' - interval '1' day,"
+                    + " 'yyyyMMdd')")));
+    Assertions.assertEquals(
+        "2026-09-30 00",
+        evaluator.evaluate(
+            parse(
+                "DATE_FORMAT(CURRENT_TIMESTAMP AT TIME ZONE 'UTC' - INTERVAL '3' HOUR,"
+                    + " 'yyyy-MM-dd HH')")));
+    Assertions.assertEquals(
+        "2026-09-29 20",
+        evaluator.evaluate(parse("date_format(current_timestamp, 'yyyy-MM-dd HH')")));
+    Assertions.assertEquals(
+        "20260929", evaluator.evaluate(parse("date_format(current_date, 'yyyyMMdd')")));
+    Assertions.assertEquals(
+        "2026-09-29T20",
+        evaluator.evaluate(parse("date_format(current_timestamp, 'yyyy-MM-dd''T''HH')")));
+  }
+
+  @Test
+  public void testUnsupportedFunctions() {
+    assertUnsupported("upper('x')");
+    assertUnsupported("date_format(current_date)");
+    assertUnsupported("date_format(current_date, 'yyyy', 'Asia/Seoul')");
+    assertUnsupported("date_format(interval '1' day, 'yyyy')");
+    assertUnsupported("date_format('2026-01-01', 'yyyy')");
+    assertUnsupported("date_format(current_date, current_date)");
+    assertUnsupported("date_format(current_date, '%Y%m%d')");
   }
 
   @Test

@@ -20,12 +20,15 @@ package org.apache.amoro.utils;
 
 import net.sf.jsqlparser.expression.DateTimeLiteralExpression;
 import net.sf.jsqlparser.expression.Expression;
+import net.sf.jsqlparser.expression.Function;
 import net.sf.jsqlparser.expression.IntervalExpression;
 import net.sf.jsqlparser.expression.Parenthesis;
 import net.sf.jsqlparser.expression.StringValue;
 import net.sf.jsqlparser.expression.TimeKeyExpression;
+import net.sf.jsqlparser.expression.TimezoneExpression;
 import net.sf.jsqlparser.expression.operators.arithmetic.Addition;
 import net.sf.jsqlparser.expression.operators.arithmetic.Subtraction;
+import net.sf.jsqlparser.expression.operators.relational.ExpressionList;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -35,6 +38,10 @@ import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.Period;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.TemporalAccessor;
+import java.util.List;
 import java.util.Locale;
 
 class DateTimeExpressionEvaluator {
@@ -72,6 +79,10 @@ class DateTimeExpressionEvaluator {
       Subtraction subtraction = (Subtraction) expr;
       return subtract(
           evaluate(subtraction.getLeftExpression()), evaluate(subtraction.getRightExpression()));
+    } else if (expr instanceof TimezoneExpression) {
+      return atTimeZone((TimezoneExpression) expr);
+    } else if (expr instanceof Function) {
+      return function((Function) expr);
     }
     throw new UnsupportedOperationException("Unsupported expression: " + expr);
   }
@@ -139,6 +150,14 @@ class DateTimeExpressionEvaluator {
       return ((LocalTime) left).plus((Duration) right);
     } else if (right instanceof LocalTime && left instanceof Duration) {
       return ((LocalTime) right).plus((Duration) left);
+    } else if (left instanceof ZonedDateTime && right instanceof Period) {
+      return ((ZonedDateTime) left).plus((Period) right);
+    } else if (right instanceof ZonedDateTime && left instanceof Period) {
+      return ((ZonedDateTime) right).plus((Period) left);
+    } else if (left instanceof ZonedDateTime && right instanceof Duration) {
+      return ((ZonedDateTime) left).plus((Duration) right);
+    } else if (right instanceof ZonedDateTime && left instanceof Duration) {
+      return ((ZonedDateTime) right).plus((Duration) left);
     } else if (left instanceof OffsetDateTime && right instanceof Period) {
       return ((OffsetDateTime) left).plus((Period) right);
     } else if (right instanceof OffsetDateTime && left instanceof Period) {
@@ -157,6 +176,10 @@ class DateTimeExpressionEvaluator {
       return ((LocalDate) left).minus((Period) right);
     } else if (left instanceof LocalTime && right instanceof Duration) {
       return ((LocalTime) left).minus((Duration) right);
+    } else if (left instanceof ZonedDateTime && right instanceof Period) {
+      return ((ZonedDateTime) left).minus((Period) right);
+    } else if (left instanceof ZonedDateTime && right instanceof Duration) {
+      return ((ZonedDateTime) left).minus((Duration) right);
     } else if (left instanceof OffsetDateTime && right instanceof Period) {
       return ((OffsetDateTime) left).minus((Period) right);
     } else if (left instanceof OffsetDateTime && right instanceof Duration) {
@@ -164,5 +187,52 @@ class DateTimeExpressionEvaluator {
     }
     throw new UnsupportedOperationException(
         "Unsupported subtraction: " + left.getClass() + " and " + right.getClass());
+  }
+
+  private Object atTimeZone(TimezoneExpression expr) {
+    Object value = evaluate(expr.getLeftExpression());
+    List<Expression> zones = expr.getTimezoneExpressions();
+    if (!(value instanceof OffsetDateTime) || zones.size() != 1) {
+      throw new UnsupportedOperationException(
+          "AT TIME ZONE expects a timestamp and one zone: " + expr);
+    }
+    ZoneId zone = ZoneId.of(stringLiteral(zones.get(0), expr));
+    return ((OffsetDateTime) value).atZoneSameInstant(zone);
+  }
+
+  private Object function(Function function) {
+    switch (function.getName().toUpperCase(Locale.ROOT)) {
+      case "DATE_FORMAT":
+        return dateFormat(function);
+      default:
+        throw new UnsupportedOperationException("Unsupported function: " + function);
+    }
+  }
+
+  private String dateFormat(Function function) {
+    ExpressionList<?> parameters = function.getParameters();
+    if (parameters == null || parameters.size() != 2) {
+      throw new UnsupportedOperationException(
+          "DATE_FORMAT expects (expression, pattern): " + function);
+    }
+    Object value = evaluate(parameters.get(0));
+    if (!(value instanceof TemporalAccessor)) {
+      throw new UnsupportedOperationException(
+          "DATE_FORMAT expects a date-time expression: " + function);
+    }
+    String pattern = stringLiteral(parameters.get(1), function);
+    if (pattern.contains("%")) {
+      throw new UnsupportedOperationException(
+          "DATE_FORMAT expects a Java DateTimeFormatter pattern: " + function);
+    }
+    return DateTimeFormatter.ofPattern(pattern, Locale.ROOT).format((TemporalAccessor) value);
+  }
+
+  private static String stringLiteral(Expression argument, Expression context) {
+    if (!(argument instanceof StringValue)) {
+      throw new UnsupportedOperationException(
+          "Expected a string literal instead of " + argument + " in " + context);
+    }
+    return ((StringValue) argument).getNotExcapedValue();
   }
 }
