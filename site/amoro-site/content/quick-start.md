@@ -127,8 +127,9 @@ You may need to wait for up to 30 seconds for the optimizer to register with AMS
 ### Initialize tables
 
 Open **Terminal** in the sidebar. In the **Use** dropdown above the SQL
-editor, select `demo_catalog`. Copy the Spark SQL example that matches the
-table format you chose for that catalog.
+editor, select the catalog you created earlier (`demo_catalog` in this guide).
+If you are using an existing environment, select your target catalog instead.
+Copy the Spark SQL example that matches the table format you chose for that catalog.
 
 {{% codetabs "CreateATable" %}}
 {{% addtab "Iceberg Format" "spark-queries" "spark-sql" %}}
