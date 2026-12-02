@@ -30,12 +30,21 @@ import org.junit.Test;
 import java.sql.Date;
 import java.sql.Time;
 import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoField;
 import java.util.ArrayList;
 import java.util.List;
 
 public class TestExpressionUtil {
+
+  private static final ZoneId LOS_ANGELES = ZoneId.of("America/Los_Angeles");
+
   @Test
   public void testConvertSqlToIcebergExpression() {
     List<Types.NestedField> fields = new ArrayList<>();
@@ -175,6 +184,113 @@ public class TestExpressionUtil {
             Expressions.and(Expressions.equal("column_a", 1), Expressions.lessThan("column_b", 2))),
         convertSqlFilterToIcebergExpression(
             "column_a < 1 OR (column_a = 1 AND column_b < 2)", fields));
+  }
+
+  @Test
+  public void testConvertSqlToIcebergExpressionWithTimeFunctions() {
+    List<Types.NestedField> fields = new ArrayList<>();
+    fields.add(Types.NestedField.optional(1, "d", Types.DateType.get()));
+    fields.add(Types.NestedField.optional(2, "t", Types.TimeType.get()));
+    fields.add(Types.NestedField.optional(3, "ts", Types.TimestampType.withoutZone()));
+    fields.add(Types.NestedField.optional(4, "tstz", Types.TimestampType.withZone()));
+    Instant now = Instant.parse("2026-09-30T03:00:00Z");
+    DateTimeExpressionEvaluator evaluator =
+        new DateTimeExpressionEvaluator(Clock.fixed(now, LOS_ANGELES));
+    long yesterday = LocalDate.of(2026, 9, 28).toEpochDay();
+    long threeHoursAgo = now.minus(Duration.ofHours(3)).getEpochSecond() * 1_000_000L;
+
+    assertEqualExpressions(
+        Expressions.lessThan("d", yesterday),
+        convertSqlFilterToIcebergExpression(
+            "d < CURRENT_DATE - INTERVAL '1' DAY", fields, evaluator));
+    assertEqualExpressions(
+        Expressions.lessThanOrEqual("d", yesterday),
+        convertSqlFilterToIcebergExpression(
+            "d <= CURRENT_TIMESTAMP - INTERVAL '1' DAY", fields, evaluator));
+    assertEqualExpressions(
+        Expressions.lessThan("t", LocalTime.of(17, 0).getLong(ChronoField.MICRO_OF_DAY)),
+        convertSqlFilterToIcebergExpression(
+            "t < CURRENT_TIME - INTERVAL '3' HOUR", fields, evaluator));
+    assertEqualExpressions(
+        Expressions.lessThan("t", LocalTime.of(1, 0).getLong(ChronoField.MICRO_OF_DAY)),
+        convertSqlFilterToIcebergExpression(
+            "t < CURRENT_TIME + INTERVAL '5' HOUR", fields, evaluator));
+    assertEqualExpressions(
+        Expressions.lessThan("tstz", threeHoursAgo),
+        convertSqlFilterToIcebergExpression(
+            "tstz < CURRENT_TIMESTAMP - INTERVAL '3' HOUR", fields, evaluator));
+    assertEqualExpressions(
+        Expressions.lessThan("ts", threeHoursAgo),
+        convertSqlFilterToIcebergExpression(
+            "ts < CURRENT_TIMESTAMP - INTERVAL '3' HOUR", fields, evaluator));
+    assertEqualExpressions(
+        Expressions.lessThan("ts", threeHoursAgo),
+        convertSqlFilterToIcebergExpression(
+            "CURRENT_TIMESTAMP - INTERVAL '3' HOUR > ts", fields, evaluator));
+    assertEqualExpressions(
+        Expressions.and(
+            Expressions.greaterThanOrEqual("d", LocalDate.of(2026, 9, 22).toEpochDay()),
+            Expressions.lessThanOrEqual("d", LocalDate.of(2026, 9, 29).toEpochDay())),
+        convertSqlFilterToIcebergExpression(
+            "d BETWEEN CURRENT_DATE - INTERVAL '7' DAY AND CURRENT_DATE", fields, evaluator));
+    assertEqualExpressions(
+        Expressions.not(Expressions.greaterThan("ts", threeHoursAgo)),
+        convertSqlFilterToIcebergExpression(
+            "NOT (ts > CURRENT_TIMESTAMP - INTERVAL '3' HOUR)", fields, evaluator));
+
+    assertRejected(
+        "ts < NOW()", fields, UnsupportedOperationException.class, "Unsupported expression");
+    assertRejected(
+        "ts < CURRENT_DATE - 1",
+        fields,
+        UnsupportedOperationException.class,
+        "Unsupported expression");
+    assertRejected(
+        "ts < CURRENT_TIMESTAMP + -INTERVAL '3' HOUR",
+        fields,
+        UnsupportedOperationException.class,
+        "Unsupported expression");
+    assertRejected(
+        "ts < CURRENT_DATE",
+        fields,
+        IllegalArgumentException.class,
+        "can not be converted to column type");
+  }
+
+  @Test
+  public void testTimeFunctionsShareOneCurrentTime() {
+    List<Types.NestedField> fields = new ArrayList<>();
+    fields.add(Types.NestedField.optional(1, "ts", Types.TimestampType.withZone()));
+    Instant now = Instant.parse("2026-09-30T03:00:00Z");
+    DateTimeExpressionEvaluator evaluator =
+        new DateTimeExpressionEvaluator(Clock.fixed(now, LOS_ANGELES));
+    long nowMicros = now.getEpochSecond() * 1_000_000L;
+
+    assertEqualExpressions(
+        Expressions.and(
+            Expressions.greaterThan("ts", nowMicros - 3_600_000_000L),
+            Expressions.lessThan("ts", nowMicros)),
+        convertSqlFilterToIcebergExpression(
+            "ts > CURRENT_TIMESTAMP - INTERVAL '1' HOUR AND ts < CURRENT_TIMESTAMP",
+            fields,
+            evaluator));
+  }
+
+  private void assertRejected(
+      String sqlFilter,
+      List<Types.NestedField> fields,
+      Class<? extends Throwable> rootCause,
+      String message) {
+    IllegalArgumentException e =
+        Assert.assertThrows(
+            IllegalArgumentException.class,
+            () -> convertSqlFilterToIcebergExpression(sqlFilter, fields));
+    Throwable cause = e;
+    while (cause.getCause() != null) {
+      cause = cause.getCause();
+    }
+    Assert.assertTrue(cause.toString(), rootCause.isInstance(cause));
+    Assert.assertTrue(cause.getMessage(), cause.getMessage().contains(message));
   }
 
   private void assertEqualExpressions(Expression exp1, Expression exp2) {
