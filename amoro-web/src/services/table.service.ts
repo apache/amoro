@@ -44,16 +44,17 @@ export function getTableFilterDatabaseList(catalog: string): Promise<string[]> {
   return request.get(`api/ams/v1/catalogs/${catalog}/table-filter/databases`)
 }
 
+export interface TableFilterTable {
+  name: string
+  matched: boolean
+}
+
 export function getTableFilterTableList(params: {
   catalog: string
   db: string
-}): Promise<string[]> {
+}): Promise<TableFilterTable[]> {
   const { catalog, db } = params
   return request.get(`api/ams/v1/catalogs/${catalog}/table-filter/databases/${db}/tables`)
-}
-
-export function getTableFilterMatchedTables(catalog: string): Promise<string[]> {
-  return request.get(`api/ams/v1/catalogs/${catalog}/table-filter/matched-tables`)
 }
 
 // get tables detail

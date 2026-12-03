@@ -621,7 +621,13 @@ public class TableController {
     ctx.json(OkResponse.of(catalogManager.getServerCatalog(catalog).listDatabasesWithoutFilter()));
   }
 
-  /** See {@link #getTableFilterDatabaseList(Context)}. */
+  /**
+   * List unfiltered tables and their saved table-filter match state for one database.
+   *
+   * <p>Matching uses Java {@link Pattern}, as in normal catalog filtering. Combining discovery and
+   * matching in this database-scoped request avoids scanning the entire catalog when opening the
+   * selector. The catalog's configured table formats are preserved.
+   */
   public void getTableFilterTableList(Context ctx) {
     String catalog = ctx.pathParam("catalog");
     String database = ctx.pathParam("db");
@@ -629,48 +635,44 @@ public class TableController {
         StringUtils.isNotBlank(catalog) && StringUtils.isNotBlank(database),
         "catalog.database can not be empty in any element");
 
-    List<String> tables =
-        catalogManager.getServerCatalog(catalog).listTablesWithoutFilter(database).stream()
-            .map(table -> table.getIdentifier().getTableName())
-            .distinct()
-            .sorted()
-            .collect(Collectors.toList());
-    ctx.json(OkResponse.of(tables));
-  }
-
-  /**
-   * Get the unfiltered catalog tables currently matched by {@code table-filter}.
-   *
-   * <p>Matching is done on the server with {@link Pattern}, which is the same regular-expression
-   * implementation used by the catalog. This lets the dashboard correctly recognize existing Java
-   * regular expressions instead of attempting to reinterpret them in the browser.
-   */
-  public void getTableFilterMatchedTables(Context ctx) {
-    String catalog = ctx.pathParam("catalog");
-    Preconditions.checkArgument(StringUtils.isNotBlank(catalog), "catalog can not be empty");
     ServerCatalog serverCatalog = catalogManager.getServerCatalog(catalog);
     String tableFilter =
         serverCatalog
             .getMetadata()
             .getCatalogProperties()
             .get(CatalogMetaProperties.KEY_TABLE_FILTER);
-    if (StringUtils.isBlank(tableFilter)) {
-      ctx.json(OkResponse.of(Collections.emptyList()));
-      return;
-    }
-
-    Pattern pattern = Pattern.compile(tableFilter);
-    List<String> matchedTables =
-        serverCatalog.listDatabasesWithoutFilter().stream()
-            .flatMap(
-                database ->
-                    serverCatalog.listTablesWithoutFilter(database).stream()
-                        .map(table -> database + "." + table.getIdentifier().getTableName()))
-            .filter(table -> pattern.matcher(table).matches())
+    Pattern pattern = StringUtils.isBlank(tableFilter) ? null : Pattern.compile(tableFilter);
+    List<TableFilterTable> tables =
+        serverCatalog.listTablesWithoutFilter(database).stream()
+            .map(table -> table.getIdentifier().getTableName())
             .distinct()
             .sorted()
+            .map(
+                tableName ->
+                    new TableFilterTable(
+                        tableName,
+                        pattern != null && pattern.matcher(database + "." + tableName).matches()))
             .collect(Collectors.toList());
-    ctx.json(OkResponse.of(matchedTables));
+    ctx.json(OkResponse.of(tables));
+  }
+
+  /** A table available in the selector and whether it matches the saved table filter. */
+  public static class TableFilterTable {
+    private final String name;
+    private final boolean matched;
+
+    public TableFilterTable(String name, boolean matched) {
+      this.name = name;
+      this.matched = matched;
+    }
+
+    public String getName() {
+      return name;
+    }
+
+    public boolean isMatched() {
+      return matched;
+    }
   }
 
   public List<String> buildDatabaseList(ServerCatalog serverCatalog, String keywords) {

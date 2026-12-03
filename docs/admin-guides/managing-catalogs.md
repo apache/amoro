@@ -154,6 +154,9 @@ When editing an existing catalog, add a property whose key is exactly
 selector.
 
 - Search for a database on the left, then select its tables on the right.
+- Tables and saved-filter matches are loaded only for the selected database.
+  Returning to a database reuses its loaded results until the selector is closed.
+  Opening the selector again refreshes them; unvisited databases are not scanned.
 - Both lists can be searched. **Select all visible tables** selects or deselects
   editable tables in the current database's search results only.
 - Switch databases to select or deselect tables across multiple databases before
@@ -177,8 +180,11 @@ been created. When creating a new catalog, enter the filter as text.
 
 Matching of custom expressions currently uses the saved catalog property.
 After editing a custom expression as text, save the catalog before reopening
-the selector to refresh its matched-table state. The selected-table count
-includes custom-expression matches after the selector has loaded.
+the selector to refresh its matched-table state. The selected-table count and
+database badges count explicit exact-table rules only, including rules in
+databases that have not been opened. Custom-expression matches are checked and
+disabled when their database is loaded, but are not included in these counts;
+counting them globally would require scanning the entire catalog.
 
 ## Delete catalog
 When a user needs to delete a Catalog, they can go to the details page of the Catalog and click the Remove button at the bottom of the page to perform the deletion.

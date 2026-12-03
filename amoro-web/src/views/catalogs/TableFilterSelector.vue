@@ -22,7 +22,6 @@ import { message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
 import {
   getTableFilterDatabaseList,
-  getTableFilterMatchedTables,
   getTableFilterTableList,
 } from '@/services/table.service'
 
@@ -46,32 +45,37 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const visible = ref(false)
-const loading = ref(false)
-const tables = ref<TableOption[]>([])
+const databaseLoading = ref(false)
+const databases = ref<string[]>([])
+const tablesByDatabase = ref(new Map<string, TableOption[]>())
+const loadingDatabases = ref(new Set<string>())
+let pendingLoads = new Map<string, Promise<void>>()
+let loadVersion = 0
 const databaseSearch = ref('')
 const tableSearch = ref('')
 const activeDatabase = ref('')
 const selectedKeys = ref(new Set<string>())
 const inheritedKeys = ref(new Set<string>())
-const matchedKeys = ref(new Set<string>())
 const customPatterns = ref<string[]>([])
 
-const databases = computed(() => {
+const tableLoading = computed(() => loadingDatabases.value.has(activeDatabase.value))
+const loading = computed(() => databaseLoading.value || tableLoading.value)
+
+const filteredDatabases = computed(() => {
   const keyword = databaseSearch.value.trim().toLowerCase()
-  return [...new Set(tables.value.map(table => table.database))]
+  return databases.value
     .filter(database => !keyword || database.toLowerCase().includes(keyword))
-    .sort((left, right) => left.localeCompare(right))
 })
 
 const activeDatabaseTables = computed(() => {
   const keyword = tableSearch.value.trim().toLowerCase()
-  return tables.value.filter((table) => {
-    return table.database === activeDatabase.value
-      && (!keyword || table.tableName.toLowerCase().includes(keyword))
+  return (tablesByDatabase.value.get(activeDatabase.value) || []).filter((table) => {
+    return !keyword || table.tableName.toLowerCase().includes(keyword)
   })
 })
 
-const selectedCount = computed(() => selectedKeys.value.size)
+// Counting regex matches would require scanning every database. Count explicit rules only.
+const selectedCount = computed(() => [...selectedKeys.value].filter(key => !inheritedKeys.value.has(key)).length)
 
 const selectableActiveTableKeys = computed(() => {
   return activeDatabaseTables.value
@@ -91,11 +95,19 @@ const someVisibleTablesSelected = computed(() => {
 
 watch(() => [props.catalogName, props.modelValue], () => {
   if (!visible.value) {
+    tablesByDatabase.value.clear()
     initializeSelection()
   }
 }, {
   immediate: true,
 })
+
+watch(visible, (open) => {
+  if (!open) {
+    // Ignore responses from a cancelled/confirmed modal, including after it is reopened.
+    loadVersion += 1
+  }
+}, { flush: 'sync' })
 
 function escapeRegex(value: string) {
   return value.replace(/[.\\*+?^$|()[\]{}]/g, '\\$&')
@@ -198,64 +210,107 @@ function initializeSelection() {
     }
   })
 
-  const inherited = new Set<string>()
-  tables.value.forEach((table) => {
-    if (!exactKeys.has(table.key) && matchedKeys.value.has(table.key)) {
-      inherited.add(table.key)
-    }
-  })
-
-  inherited.forEach(key => exactKeys.add(key))
   selectedKeys.value = exactKeys
-  inheritedKeys.value = inherited
+  inheritedKeys.value = new Set<string>()
   customPatterns.value = custom
 }
 
 function selectInitialDatabase() {
-  if (tables.value.some(table => table.database === activeDatabase.value)) {
+  if (databases.value.includes(activeDatabase.value)) {
     return
   }
 
-  const selectedTable = tables.value.find(table => selectedKeys.value.has(table.key))
-  activeDatabase.value = selectedTable?.database || tables.value[0]?.database || ''
+  activeDatabase.value = databases.value.find(database => [...selectedKeys.value]
+    .some(key => key.startsWith(`${database}.`))) || databases.value[0] || ''
 }
 
-async function loadTables() {
-  const [databases, matched] = await Promise.all([
-    getTableFilterDatabaseList(props.catalogName),
-    getTableFilterMatchedTables(props.catalogName),
-  ])
-  const tableGroups = await Promise.all((databases || []).map(async (database) => {
-    const response = await getTableFilterTableList({
-      catalog: props.catalogName,
-      db: database,
-    })
-    return (response || []).map(tableName => ({
-      key: `${database}.${tableName}`,
+async function loadDatabaseTables(database: string) {
+  if (!database || tablesByDatabase.value.has(database)) {
+    return
+  }
+  const pending = pendingLoads.get(database)
+  if (pending) {
+    return pending
+  }
+
+  const version = loadVersion
+  loadingDatabases.value.add(database)
+  const request = getTableFilterTableList({ catalog: props.catalogName, db: database }).then((response) => {
+    if (version !== loadVersion) {
+      return
+    }
+    const result = response || []
+    const options = result.map(table => ({
+      key: `${database}.${table.name}`,
       database,
-      tableName,
+      tableName: table.name,
     }))
-  }))
-  tables.value = tableGroups.flat().sort((left, right) => left.key.localeCompare(right.key))
-  matchedKeys.value = new Set(matched || [])
+    tablesByDatabase.value.set(database, options)
+    const nextSelected = new Set(selectedKeys.value)
+    const nextInherited = new Set(inheritedKeys.value)
+    result.forEach((table) => {
+      const key = `${database}.${table.name}`
+      if (table.matched && !nextSelected.has(key)) {
+        nextSelected.add(key)
+        nextInherited.add(key)
+      }
+    })
+    selectedKeys.value = nextSelected
+    inheritedKeys.value = nextInherited
+  }).catch(() => {
+    if (version === loadVersion) {
+      message.error(t('tableFilterLoadFailed'))
+    }
+  }).finally(() => {
+    if (version === loadVersion) {
+      loadingDatabases.value.delete(database)
+      pendingLoads.delete(database)
+    }
+  })
+  pendingLoads.set(database, request)
+  return request
+}
+
+async function selectDatabase(database: string) {
+  activeDatabase.value = database
+  tableSearch.value = ''
+  await loadDatabaseTables(database)
 }
 
 async function openSelector() {
   if (props.disabled || !props.catalogName) {
     return
   }
+  const version = ++loadVersion
   visible.value = true
-  loading.value = true
+  databaseSearch.value = ''
+  tableSearch.value = ''
+  databases.value = []
+  tablesByDatabase.value.clear()
+  loadingDatabases.value.clear()
+  pendingLoads = new Map()
+  activeDatabase.value = ''
+  initializeSelection()
+  databaseLoading.value = true
   try {
-    await loadTables()
-    initializeSelection()
+    const response = await getTableFilterDatabaseList(props.catalogName)
+    if (version !== loadVersion) {
+      return
+    }
+    databases.value = [...new Set(response || [])].sort((left, right) => left.localeCompare(right))
+    databaseLoading.value = false
     selectInitialDatabase()
+    await loadDatabaseTables(activeDatabase.value)
   }
   catch {
-    message.error(t('tableFilterLoadFailed'))
+    if (version === loadVersion) {
+      message.error(t('tableFilterLoadFailed'))
+    }
   }
   finally {
-    loading.value = false
+    if (version === loadVersion) {
+      databaseLoading.value = false
+    }
   }
 }
 
@@ -290,7 +345,8 @@ function toggleVisibleTables(checked: boolean) {
 }
 
 function selectedCountForDatabase(database: string) {
-  return tables.value.filter(table => table.database === database && selectedKeys.value.has(table.key)).length
+  return [...selectedKeys.value]
+    .filter(key => key.startsWith(`${database}.`) && !inheritedKeys.value.has(key)).length
 }
 
 function buildTableFilter() {
@@ -302,6 +358,9 @@ function buildTableFilter() {
 }
 
 function confirmSelection() {
+  if (loading.value) {
+    return
+  }
   emit('update:modelValue', buildTableFilter())
   visible.value = false
 }
@@ -321,21 +380,21 @@ function confirmSelection() {
           {{ t('tableFilterDatabases') }}
         </div>
         <a-input
-          v-model:value="databaseSearch" allow-clear :disabled="loading"
+          v-model:value="databaseSearch" allow-clear :disabled="databaseLoading"
           :placeholder="t('tableFilterDatabaseSearchPlaceholder')"
         />
-        <div v-if="!loading" class="picker-list">
+        <div v-if="!databaseLoading" class="picker-list">
           <button
-            v-for="database in databases" :key="database" type="button"
+            v-for="database in filteredDatabases" :key="database" type="button"
             class="picker-list-item" :class="{ active: database === activeDatabase }"
-            @click="activeDatabase = database"
+            @click="selectDatabase(database)"
           >
             <span class="item-name">{{ database }}</span>
             <span v-if="selectedCountForDatabase(database)" class="selected-count">
               {{ selectedCountForDatabase(database) }}
             </span>
           </button>
-          <a-empty v-if="!databases.length" :description="t('tableFilterNoDatabases')" :image-style="{ height: '48px' }" />
+          <a-empty v-if="!filteredDatabases.length" :description="t('tableFilterNoDatabases')" :image-style="{ height: '48px' }" />
         </div>
       </section>
       <section class="picker-panel table-panel">
@@ -346,7 +405,10 @@ function confirmSelection() {
           v-model:value="tableSearch" allow-clear :disabled="loading || !activeDatabase"
           :placeholder="t('tableFilterTableSearchPlaceholder')"
         />
-        <div v-if="!loading" class="picker-list table-list">
+        <div v-if="loading" class="table-loading">
+          <a-spin />
+        </div>
+        <div v-else class="picker-list table-list">
           <a-checkbox
             v-if="activeDatabaseTables.length" :checked="allVisibleTablesSelected"
             :indeterminate="someVisibleTablesSelected"
@@ -452,6 +514,13 @@ function confirmSelection() {
   .table-list {
     display: flex;
     flex-direction: column;
+  }
+
+  .table-loading {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
   }
 
   .select-all,

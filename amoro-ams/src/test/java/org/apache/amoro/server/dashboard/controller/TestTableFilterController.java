@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import io.javalin.http.Context;
@@ -32,6 +33,7 @@ import org.apache.amoro.api.CatalogMeta;
 import org.apache.amoro.properties.CatalogMetaProperties;
 import org.apache.amoro.server.catalog.CatalogManager;
 import org.apache.amoro.server.catalog.ServerCatalog;
+import org.apache.amoro.server.dashboard.controller.TableController.TableFilterTable;
 import org.apache.amoro.server.dashboard.response.OkResponse;
 import org.apache.amoro.table.TableIdentifier;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,6 +44,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.stream.Collectors;
 
 public class TestTableFilterController {
 
@@ -78,39 +81,63 @@ public class TestTableFilterController {
     when(catalog.listTablesWithoutFilter("db"))
         .thenReturn(Arrays.asList(table("db", "b"), table("db", "a"), table("db", "a")));
     controller.getTableFilterTableList(ctx);
-    assertEquals(Arrays.asList("a", "b"), result());
+    assertEquals(Arrays.asList("a", "b"), tableNames());
+    assertEquals(Arrays.asList(false, false), matchStates());
     verify(catalog, never()).listTables("db");
+    verify(catalog, never()).listDatabasesWithoutFilter();
   }
 
   @Test
   public void testMultipleJavaRegexesMatchFullNames() {
     metadata.putToCatalogProperties(
         CatalogMetaProperties.KEY_TABLE_FILTER, "(?i)db\\.T_0[12]|other\\.exact");
-    when(catalog.listDatabasesWithoutFilter()).thenReturn(Arrays.asList("db", "other"));
     when(catalog.listTablesWithoutFilter("db"))
         .thenReturn(Arrays.asList(table("db", "t_01"), table("db", "t_02"), table("db", "t_03")));
-    when(catalog.listTablesWithoutFilter("other"))
-        .thenReturn(Arrays.asList(table("other", "exact"), table("other", "exact_suffix")));
-    controller.getTableFilterMatchedTables(ctx);
-    assertEquals(Arrays.asList("db.t_01", "db.t_02", "other.exact"), result());
+    controller.getTableFilterTableList(ctx);
+    assertEquals(Arrays.asList("t_01", "t_02", "t_03"), tableNames());
+    assertEquals(Arrays.asList(true, true, false), matchStates());
+    verify(catalog).getMetadata();
+    verify(catalog).listTablesWithoutFilter("db");
+    verifyNoMoreInteractions(catalog);
   }
 
   @Test
   public void testLegacyGroupedExactRules() {
     metadata.putToCatalogProperties(
         CatalogMetaProperties.KEY_TABLE_FILTER, "(db\\.a)|(other\\.b)|(db\\.c)");
-    when(catalog.listDatabasesWithoutFilter()).thenReturn(Arrays.asList("db", "other"));
     when(catalog.listTablesWithoutFilter("db"))
         .thenReturn(Arrays.asList(table("db", "a"), table("db", "c"), table("db", "d")));
-    when(catalog.listTablesWithoutFilter("other"))
-        .thenReturn(Collections.singletonList(table("other", "b")));
-    controller.getTableFilterMatchedTables(ctx);
-    assertEquals(Arrays.asList("db.a", "db.c", "other.b"), result());
+    controller.getTableFilterTableList(ctx);
+    assertEquals(Arrays.asList("a", "c", "d"), tableNames());
+    assertEquals(Arrays.asList(true, true, false), matchStates());
+    verify(catalog, never()).listTablesWithoutFilter("other");
   }
 
   @Test
-  public void testMissingFilterDoesNotScanCatalog() {
-    controller.getTableFilterMatchedTables(ctx);
+  public void testMissingFilterOnlyListsRequestedDatabase() {
+    when(catalog.listTablesWithoutFilter("db"))
+        .thenReturn(Collections.singletonList(table("db", "a")));
+    controller.getTableFilterTableList(ctx);
+    assertEquals(Collections.singletonList(false), matchStates());
+    verify(catalog, never()).listDatabasesWithoutFilter();
+  }
+
+  @Test
+  public void testSelectorDoesNotRestrictTableFormatsToIceberg() {
+    when(catalog.listTablesWithoutFilter("db"))
+        .thenReturn(
+            Arrays.asList(
+                table("db", "iceberg"),
+                TableIDWithFormat.of(
+                    TableIdentifier.of("test_catalog", "db", "hive"), TableFormat.HIVE)));
+    controller.getTableFilterTableList(ctx);
+    assertEquals(Arrays.asList("hive", "iceberg"), tableNames());
+  }
+
+  @Test
+  public void testEmptyDatabaseReturnsNoTables() {
+    when(catalog.listTablesWithoutFilter("db")).thenReturn(Collections.emptyList());
+    controller.getTableFilterTableList(ctx);
     assertEquals(Collections.emptyList(), result());
     verify(catalog, never()).listDatabasesWithoutFilter();
   }
@@ -128,9 +155,21 @@ public class TestTableFilterController {
   }
 
   @SuppressWarnings("unchecked")
-  private List<String> result() {
+  private <T> List<T> result() {
     ArgumentCaptor<Object> captor = ArgumentCaptor.forClass(Object.class);
     verify(ctx).json(captor.capture());
-    return ((OkResponse<List<String>>) captor.getValue()).getResult();
+    return ((OkResponse<List<T>>) captor.getValue()).getResult();
+  }
+
+  private List<String> tableNames() {
+    return this.<TableFilterTable>result().stream()
+        .map(TableFilterTable::getName)
+        .collect(Collectors.toList());
+  }
+
+  private List<Boolean> matchStates() {
+    return this.<TableFilterTable>result().stream()
+        .map(TableFilterTable::isMatched)
+        .collect(Collectors.toList());
   }
 }
