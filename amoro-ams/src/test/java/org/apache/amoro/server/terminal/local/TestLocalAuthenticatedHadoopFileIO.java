@@ -266,7 +266,7 @@ class TestLocalAuthenticatedHadoopFileIO {
             assertTrue(restoredIO instanceof LocalAuthenticatedHadoopFileIO);
             FileScanTask task = mock(FileScanTask.class, RETURNS_DEEP_STUBS);
             String location = temporaryDirectory.resolve("data.parquet").toUri().toString();
-            when(task.file().path()).thenReturn(location);
+            when(task.file().location()).thenReturn(location);
             when(task.length()).thenReturn(1L);
             ScanTaskGroup<FileScanTask> group = mock(ScanTaskGroup.class);
             when(group.tasks()).thenReturn(Collections.singletonList(task));
