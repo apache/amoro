@@ -23,6 +23,7 @@ import org.apache.amoro.shade.guava32.com.google.common.collect.Maps;
 import org.apache.amoro.spark.mixed.MixedSparkCatalogBase;
 import org.apache.amoro.spark.mixed.MixedTableStoreType;
 import org.apache.amoro.spark.table.MixedSparkTable;
+import org.apache.amoro.spark.table.SparkBaseTable;
 import org.apache.amoro.spark.table.SparkChangeTable;
 import org.apache.amoro.table.BasicUnkeyedTable;
 import org.apache.amoro.table.KeyedTable;
@@ -38,6 +39,7 @@ import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.spark.Spark3Util;
 import org.apache.iceberg.spark.SparkSchemaUtil;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.SnapshotUtil;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.sql.catalyst.analysis.TableAlreadyExistsException;
 import org.apache.spark.sql.connector.catalog.Identifier;
@@ -56,6 +58,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 public class MixedFormatSparkCatalog extends MixedSparkCatalogBase implements SupportsFunctions {
 
@@ -80,12 +83,57 @@ public class MixedFormatSparkCatalog extends MixedSparkCatalogBase implements Su
     return MixedSparkTable.ofMixedTable(table, catalog, name());
   }
 
+  private UnkeyedTable loadBaseTable(Identifier ident) throws NoSuchTableException {
+    if (ident.namespace().length != 2
+        || MixedTableStoreType.from(ident.name()) != MixedTableStoreType.BASE) {
+      throw new UnsupportedOperationException("Time travel is only supported for the base store");
+    }
+    checkAndRefreshCatalogMeta();
+    TableIdentifier identifier = buildInnerTableIdentifier(ident);
+    MixedTable table;
+    try {
+      table = catalog.loadTable(identifier);
+    } catch (org.apache.iceberg.exceptions.NoSuchTableException e) {
+      throw new NoSuchTableException(ident);
+    }
+    UnkeyedTable baseTable =
+        table.isKeyedTable() ? table.asKeyedTable().baseTable() : table.asUnkeyedTable();
+    baseTable.refresh();
+    return baseTable;
+  }
+
+  @Override
+  public Table loadTable(Identifier ident, String version) throws NoSuchTableException {
+    UnkeyedTable baseTable = loadBaseTable(ident);
+    long snapshotId;
+    try {
+      snapshotId = Long.parseLong(version);
+    } catch (NumberFormatException e) {
+      throw new IllegalArgumentException("Invalid snapshot ID: " + version, e);
+    }
+    Preconditions.checkArgument(
+        baseTable.snapshot(snapshotId) != null, "Snapshot not found: " + snapshotId);
+    return new SparkBaseTable(baseTable, snapshotId);
+  }
+
+  @Override
+  public Table loadTable(Identifier ident, long timestamp) throws NoSuchTableException {
+    UnkeyedTable baseTable = loadBaseTable(ident);
+    long snapshotId =
+        SnapshotUtil.snapshotIdAsOfTime(baseTable, TimeUnit.MICROSECONDS.toMillis(timestamp));
+    return new SparkBaseTable(baseTable, snapshotId);
+  }
+
   private Table loadInnerTable(MixedTable table, MixedTableStoreType type) {
     if (type != null) {
       switch (type) {
         case CHANGE:
           return new SparkChangeTable(
               (BasicUnkeyedTable) table.asKeyedTable().changeTable(), false);
+        case BASE:
+          return new SparkBaseTable(
+              table.isKeyedTable() ? table.asKeyedTable().baseTable() : table.asUnkeyedTable(),
+              null);
         default:
           throw new IllegalArgumentException("Unknown inner table type: " + type);
       }
