@@ -76,6 +76,71 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Response'
+  /api/ams/v1/catalogs/{catalogName}/table-filter/databases:
+    parameters:
+      - name: catalogName
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags:
+        - Catalogs
+      summary: List databases for configuring a table filter
+      description: Lists databases without applying catalog database-filter or table-filter.
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Response'
+                  - type: object
+                    properties:
+                      result:
+                        type: array
+                        items:
+                          type: string
+  /api/ams/v1/catalogs/{catalogName}/table-filter/databases/{db}/tables:
+    parameters:
+      - name: catalogName
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: db
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags:
+        - Catalogs
+      summary: List tables for configuring a table filter
+      description: Lists distinct table names and their saved table-filter match state for this database only, without applying catalog database-filter or table-filter. Matching uses Java regex full matching of database.table. The matched flag is false if no filter is configured. The catalog's configured table formats are preserved.
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Response'
+                  - type: object
+                    properties:
+                      result:
+                        type: array
+                        items:
+                          type: object
+                          required:
+                            - name
+                            - matched
+                          properties:
+                            name:
+                              type: string
+                            matched:
+                              type: boolean
   /api/ams/v1/catalogs/{catalogName}:
     parameters:
       - name: catalogName
