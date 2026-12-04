@@ -1056,7 +1056,7 @@ you need to add a new container configuration. with container-impl as <code>org.
 					<td>export.HADOOP_USER_NAME</td>
 					<td>false</td>
 					<td>N/A</td>
-					<td>The username used to submit tasks to yarn, used for simple authentication</td>
+					<td>A non-blank value is exported as <code>HADOOP_USER_NAME</code> and passed as <code>--proxy-user</code>. If omitted, <code>--proxy-user</code> defaults to <code>hadoop</code>. Set it to <code>&quot;&quot;</code> to omit <code>--proxy-user</code> and unset <code>HADOOP_USER_NAME</code> for submission.</td>
 			</tr>
 			<tr>
 					<td>export.SPARK_CONF_DIR</td>
@@ -1087,6 +1087,10 @@ If you don&rsquo;t want this feature, you can use these settings:</p>
 <li>Set <code>spark-conf.spark.executor.userClassPathFirst</code> to <code>true</code>.</li>
 </ul>
 </div>
+<p>To submit without impersonation, set <code>export.HADOOP_USER_NAME: &quot;&quot;</code> in the Spark
+container properties. Amoro omits <code>--proxy-user</code> and unsets <code>HADOOP_USER_NAME</code>
+for <code>spark-submit</code>, even if AMS inherited it. Hadoop then uses its normal login
+rules. For Kerberos, the submitter still needs valid credentials for the target cluster.</p>
 <p>An example for yarn client mode:</p>
 <div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-yaml" data-lang="yaml"><span style="display:flex;"><span><span style="color:#f92672">containers</span>:
 </span></span><span style="display:flex;"><span>  - <span style="color:#f92672">name</span>: <span style="color:#ae81ff">sparkContainer</span>
