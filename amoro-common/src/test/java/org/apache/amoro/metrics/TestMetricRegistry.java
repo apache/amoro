@@ -22,6 +22,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
@@ -108,6 +110,96 @@ public class TestMetricRegistry {
     assertThrows(
         IllegalArgumentException.class,
         () -> metricRegistry.register(define, ImmutableMap.of("tag1", "value1"), counter));
+  }
+
+  @Test
+  void testUnregisterMetricRepeatedly() {
+    MetricDefine define = MetricDefine.defineCounter("probe").withTags("host").build();
+    MetricKey firstKey =
+        metricRegistry.register(define, ImmutableMap.of("host", "a"), new Counter());
+    Counter survivingCounter = new Counter();
+    MetricKey secondKey =
+        metricRegistry.register(define, ImmutableMap.of("host", "b"), survivingCounter);
+    assertEquals(2, metricRegistry.metricDefineCount("probe"));
+
+    metricRegistry.unregister(firstKey);
+    assertEquals(1, metricRegistry.metricDefineCount("probe"));
+    metricRegistry.unregister(firstKey);
+    metricRegistry.unregister(firstKey);
+    assertEquals(1, metricRegistry.metricDefineCount("probe"));
+    assertEquals(ImmutableMap.of(secondKey, survivingCounter), metricRegistry.getMetrics());
+    verify(mockListener, times(1)).onMetricUnregistered(firstKey);
+
+    MetricDefine gaugeDefine = MetricDefine.defineGauge("probe").withTags("host").build();
+    Gauge<Long> gauge = () -> 1L;
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> metricRegistry.register(gaugeDefine, ImmutableMap.of("host", "c"), gauge));
+    assertEquals(1, metricRegistry.metricDefineCount("probe"));
+
+    metricRegistry.unregister(secondKey);
+    assertEquals(0, metricRegistry.metricDefineCount("probe"));
+    assertEquals(0, metricRegistry.getMetrics().size());
+    verify(mockListener, times(1)).onMetricUnregistered(secondKey);
+
+    MetricKey gaugeKey = metricRegistry.register(gaugeDefine, ImmutableMap.of("host", "c"), gauge);
+    // An old key must not decrement the count of a new definition with the same name.
+    metricRegistry.unregister(firstKey);
+    assertEquals(1, metricRegistry.metricDefineCount("probe"));
+    assertEquals(ImmutableMap.of(gaugeKey, gauge), metricRegistry.getMetrics());
+    verify(mockListener, times(1)).onMetricUnregistered(firstKey);
+
+    metricRegistry.unregister(gaugeKey);
+    assertEquals(0, metricRegistry.metricDefineCount("probe"));
+    assertEquals(0, metricRegistry.getMetrics().size());
+    verify(mockListener, times(1)).onMetricUnregistered(gaugeKey);
+  }
+
+  @Test
+  void testUnregisterAbsentMetric() {
+    MetricDefine define = MetricDefine.defineCounter("probe").withTags("host").build();
+    MetricKey absentKey = new MetricKey(define, ImmutableMap.of("host", "absent"));
+    metricRegistry.unregister(absentKey);
+    assertEquals(0, metricRegistry.metricDefineCount("probe"));
+    assertEquals(0, metricRegistry.getMetrics().size());
+
+    Counter counter = new Counter();
+    MetricKey key = metricRegistry.register(define, ImmutableMap.of("host", "a"), counter);
+    metricRegistry.unregister(absentKey);
+    assertEquals(1, metricRegistry.metricDefineCount("probe"));
+    assertEquals(ImmutableMap.of(key, counter), metricRegistry.getMetrics());
+    verify(mockListener, never()).onMetricUnregistered(absentKey);
+
+    MetricDefine gaugeDefine = MetricDefine.defineGauge("probe").withTags("host").build();
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            metricRegistry.register(
+                gaugeDefine, ImmutableMap.of("host", "c"), (Gauge<Long>) () -> 1L));
+  }
+
+  @Test
+  void testUnregisterUpdatesDefinitionBeforeNotifyingListener() {
+    MetricDefine define = MetricDefine.defineCounter("probe").withTags("host").build();
+    MetricKey key = metricRegistry.register(define, ImmutableMap.of("host", "a"), new Counter());
+    MetricDefine gaugeDefine = MetricDefine.defineGauge("probe").withTags("host").build();
+    Gauge<Long> gauge = () -> 1L;
+    doAnswer(
+            invocation -> {
+              assertEquals(0, metricRegistry.metricDefineCount("probe"));
+              assertEquals(0, metricRegistry.getMetrics().size());
+              metricRegistry.register(gaugeDefine, ImmutableMap.of("host", "b"), gauge);
+              return null;
+            })
+        .when(mockListener)
+        .onMetricUnregistered(key);
+
+    metricRegistry.unregister(key);
+
+    MetricKey gaugeKey = new MetricKey(gaugeDefine, ImmutableMap.of("host", "b"));
+    assertEquals(1, metricRegistry.metricDefineCount("probe"));
+    assertEquals(ImmutableMap.of(gaugeKey, gauge), metricRegistry.getMetrics());
+    verify(mockListener, times(1)).onMetricUnregistered(key);
   }
 
   @Test
