@@ -170,7 +170,7 @@ public class ConfigHelpers {
                     entry
                         .getKey()
                         .replaceFirst(prefix + "_", "")
-                        .toLowerCase()
+                        .toLowerCase(Locale.ROOT)
                         .replaceAll("(_{2,})", "-")
                         .replace("_", "."),
                 Map.Entry::getValue));
