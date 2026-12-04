@@ -32,6 +32,7 @@ public abstract class ServerCatalog extends PersistentBase {
 
   private volatile CatalogMeta metadata;
   protected volatile TableMetaStore metaStore;
+  private volatile boolean metadataReady = true;
 
   protected ServerCatalog(CatalogMeta metadata) {
     this.metadata = metadata;
@@ -46,29 +47,28 @@ public abstract class ServerCatalog extends PersistentBase {
     return metadata;
   }
 
-  public void updateMetadata(CatalogMeta metadata) {
+  // Serialize metadata replacement and publication of derived catalog state on this instance.
+  public synchronized void updateMetadata(CatalogMeta metadata) {
+    validateMetadata(metadata);
     doAs(CatalogMetaMapper.class, mapper -> mapper.updateCatalog(metadata));
-    this.metadata = metadata;
-    this.metaStore = CatalogUtil.buildMetaStore(metadata);
-    catalogMetadataChanged();
+    refreshMetadata(metadata);
   }
 
-  public void reload() {
-    CatalogMeta meta =
-        getAs(CatalogMetaMapper.class, mapper -> mapper.getCatalog(metadata.getCatalogName()));
-    if (meta == null) {
-      throw new IllegalStateException("Catalog " + metadata.getCatalogName() + " is dropped.");
-    }
-    this.reload(meta);
-  }
-
-  public void reload(CatalogMeta meta) {
-    if (this.metadata.equals(meta)) {
+  public synchronized void reload(CatalogMeta meta) {
+    if (metadataReady && this.metadata.equals(meta)) {
       return;
     }
-    this.metadata = meta;
-    this.metaStore = CatalogUtil.buildMetaStore(meta);
+    validateMetadata(meta);
+    refreshMetadata(meta);
+  }
+
+  private void refreshMetadata(CatalogMeta metadata) {
+    TableMetaStore updatedMetaStore = CatalogUtil.buildMetaStore(metadata);
+    metadataReady = false;
+    this.metadata = metadata;
+    this.metaStore = updatedMetaStore;
     catalogMetadataChanged();
+    metadataReady = true;
   }
 
   public abstract boolean databaseExists(String database);
@@ -93,4 +93,14 @@ public abstract class ServerCatalog extends PersistentBase {
 
   /** Called when catalog metadata is changed. */
   protected void catalogMetadataChanged() {}
+
+  /** Reject invalid metadata before replacing the current state or persisting an update. */
+  protected void validateMetadata(CatalogMeta metadata) {}
+
+  protected final void checkMetadataReady() {
+    if (!metadataReady) {
+      throw new IllegalStateException(
+          "Catalog " + metadata.getCatalogName() + " metadata refresh has not completed");
+    }
+  }
 }
