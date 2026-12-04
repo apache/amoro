@@ -19,6 +19,7 @@
 package org.apache.amoro.table;
 
 import org.apache.amoro.properties.CatalogMetaProperties;
+import org.apache.amoro.shade.guava32.com.google.common.annotations.VisibleForTesting;
 import org.apache.amoro.shade.guava32.com.google.common.base.Charsets;
 import org.apache.amoro.shade.guava32.com.google.common.base.Preconditions;
 import org.apache.amoro.shade.guava32.com.google.common.base.Strings;
@@ -819,6 +820,27 @@ public class TableMetaStore implements Serializable {
             storageType,
             disableAuth);
       }
+    }
+
+    @VisibleForTesting
+    public TableMetaStore buildForTest() {
+      readProperties();
+      TableMetaStore tableMetaStore =
+          new TableMetaStore(
+              metaStoreSite,
+              hdfsSite,
+              coreSite,
+              authMethod,
+              hadoopUsername,
+              krbKeyTab,
+              krbConf,
+              krbPrincipal,
+              accessKey,
+              secretKey,
+              storageType,
+              disableAuth);
+      tableMetaStore.getRuntimeContext().setConfiguration(configuration);
+      return tableMetaStore;
     }
   }
 }

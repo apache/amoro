@@ -31,9 +31,12 @@ import org.apache.amoro.shade.guava32.com.google.common.base.Preconditions;
 import org.apache.amoro.shade.guava32.com.google.common.collect.Lists;
 import org.apache.amoro.shade.guava32.com.google.common.collect.Sets;
 import org.apache.amoro.table.TableMetaStore;
+import org.apache.iceberg.hadoop.HadoopFileIO;
 import org.apache.spark.SparkConf;
 import org.apache.spark.sql.SparkSession;
+import org.apache.spark.sql.connector.catalog.CatalogPlugin;
 import org.apache.spark.sql.internal.SQLConf;
+import scala.runtime.AbstractFunction0;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -79,6 +82,15 @@ public class LocalSessionFactory implements TerminalSessionFactory {
     sparkConf.put(SparkContextUtil.MIXED_FORMAT_PROPERTY_REFRESH_BEFORE_USAGE, "true");
 
     Map<String, String> finallyConf = configuration.toMap();
+    List<String> authenticatedCatalogs = Lists.newArrayList();
+    for (String catalog : catalogs) {
+      if (useAuthenticatedFileIO(catalog, sparkConf, metaStore)) {
+        sparkConf.put(
+            "spark.sql.catalog." + catalog + ".io-impl",
+            LocalAuthenticatedHadoopFileIO.class.getName());
+        authenticatedCatalogs.add(catalog);
+      }
+    }
     catalogs.stream()
         .filter(c -> isExternalConnector(c, configuration) || isExternalMetastore(c, configuration))
         .forEach(c -> setHadoopConfigToSparkSession(c, session, metaStore));
@@ -91,7 +103,36 @@ public class LocalSessionFactory implements TerminalSessionFactory {
       finallyConf.put(key, sparkConf.get(key));
     }
 
+    // HiveCatalog and HadoopCatalog construct their FileIO during initialization. Force that
+    // initialization with both the catalog identity and the cloned session active. CatalogManager
+    // reads SQLConf.get, which otherwise resolves configuration from a different active session.
+    for (String catalog : authenticatedCatalogs) {
+      LocalAuthenticatedHadoopFileIO.withMetaStore(
+          metaStore,
+          () ->
+              session.withActive(
+                  new AbstractFunction0<CatalogPlugin>() {
+                    @Override
+                    public CatalogPlugin apply() {
+                      return session.sessionState().catalogManager().catalog(catalog);
+                    }
+                  }));
+    }
+
     return new LocalTerminalSession(catalogs, session, initializeLogs, finallyConf);
+  }
+
+  static boolean useAuthenticatedFileIO(
+      String catalog, Map<String, String> sparkConf, TableMetaStore metaStore) {
+    String prefix = "spark.sql.catalog." + catalog;
+    String type = sparkConf.get(prefix + ".type");
+    String fileIO = sparkConf.get(prefix + ".io-impl");
+    return (metaStore.isKerberosAuthMethod()
+            || TableMetaStore.AUTH_METHOD_SIMPLE.equals(metaStore.getAuthMethod()))
+        && SparkContextUtil.ICEBERG_CATALOG.equals(sparkConf.get(prefix))
+        && ("hive".equalsIgnoreCase(type) || "hadoop".equalsIgnoreCase(type))
+        && !sparkConf.containsKey(prefix + ".catalog-impl")
+        && (fileIO == null || HadoopFileIO.class.getName().equals(fileIO));
   }
 
   private boolean isExternalMetastore(String catalog, Configurations configurations) {
