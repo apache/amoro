@@ -34,6 +34,7 @@ import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Matcher;
@@ -108,7 +109,15 @@ public class SparkOptimizerContainer extends AbstractOptimizerContainer {
   protected Map<String, String> doScaleOut(Resource resource) {
     String startUpArgs = this.buildOptimizerStartupArgsString(resource);
     try {
-      String exportCmd = String.join(" && ", exportSystemProperties());
+      List<String> environmentCommands = exportSystemProperties();
+      if (StringUtils.isBlank(getProxyUser())) {
+        String hadoopUserExport = "export " + ENV_HADOOP_USER_NAME + "=";
+        // Unset the variable for simple authentication, even if AMS inherited it.
+        environmentCommands.replaceAll(
+            command ->
+                command.startsWith(hadoopUserExport) ? "unset " + ENV_HADOOP_USER_NAME : command);
+      }
+      String exportCmd = String.join(" && ", environmentCommands);
       String startUpCmd = String.format("%s && %s", exportCmd, startUpArgs);
       String[] cmd = {"/bin/sh", "-c", startUpCmd};
       LOG.info("Starting spark optimizer using command : {}", startUpCmd);
@@ -160,10 +169,7 @@ public class SparkOptimizerContainer extends AbstractOptimizerContainer {
       addKubernetesProperties(resource, resourceSparkConf);
     }
     String sparkOptions = resourceSparkConf.toConfOptions();
-    String proxyUser =
-        getContainerProperties()
-            .getOrDefault(
-                OptimizerProperties.EXPORT_PROPERTY_PREFIX + ENV_HADOOP_USER_NAME, "hadoop");
+    String proxyUser = getProxyUser();
     String proxyUserOption = StringUtils.isBlank(proxyUser) ? "" : " --proxy-user " + proxyUser;
     String jobArgs = super.buildOptimizerStartupArgsString(resource);
     // ./bin/spark-submit --master <master> --deploy-mode=<sparkMode> <options> [--proxy-user
@@ -186,6 +192,11 @@ public class SparkOptimizerContainer extends AbstractOptimizerContainer {
         SPARK_JOB_MAIN_CLASS,
         jobUri,
         jobArgs);
+  }
+
+  private String getProxyUser() {
+    return getContainerProperties()
+        .getOrDefault(OptimizerProperties.EXPORT_PROPERTY_PREFIX + ENV_HADOOP_USER_NAME, "hadoop");
   }
 
   private Map<String, String> loadSparkConfig() {
