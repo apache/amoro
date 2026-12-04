@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /** A registry of amoro metric. */
@@ -92,18 +93,20 @@ public class MetricRegistry implements MetricSet {
   }
 
   /**
-   * Remove a metric
+   * Remove a metric if it is registered. Removing an absent key leaves metric definitions and
+   * listeners unchanged.
    *
    * @param key registered metric key
    */
   public void unregister(MetricKey key) {
-    Metric exists = registeredMetrics.remove(key);
-    if (exists != null) {
-      callListener(listener -> listener.onMetricUnregistered(key));
-    }
+    AtomicBoolean removed = new AtomicBoolean(false);
     definedMetrics.computeIfPresent(
         key.getDefine().getName(),
         (name, pair) -> {
+          if (registeredMetrics.remove(key) == null) {
+            return pair;
+          }
+          removed.set(true);
           int count = pair.getRight() - 1;
           if (count <= 0) {
             return null;
@@ -111,6 +114,9 @@ public class MetricRegistry implements MetricSet {
             return Pair.of(pair.getLeft(), count);
           }
         });
+    if (removed.get()) {
+      callListener(listener -> listener.onMetricUnregistered(key));
+    }
   }
 
   @VisibleForTesting
