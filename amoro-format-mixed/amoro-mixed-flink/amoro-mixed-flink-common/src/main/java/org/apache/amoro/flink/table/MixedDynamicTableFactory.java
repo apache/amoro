@@ -45,8 +45,10 @@ import org.apache.flink.configuration.ReadableConfig;
 import org.apache.flink.connector.kafka.source.KafkaSourceOptions;
 import org.apache.flink.table.api.TableSchema;
 import org.apache.flink.table.catalog.CatalogTable;
+import org.apache.flink.table.catalog.Column;
 import org.apache.flink.table.catalog.ObjectIdentifier;
 import org.apache.flink.table.catalog.ObjectPath;
+import org.apache.flink.table.catalog.ResolvedSchema;
 import org.apache.flink.table.connector.source.DynamicTableSource;
 import org.apache.flink.table.connector.source.ScanTableSource;
 import org.apache.flink.table.factories.DynamicTableSinkFactory;
@@ -56,17 +58,20 @@ import org.apache.flink.table.utils.TableSchemaUtils;
 import org.apache.flink.util.Preconditions;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.flink.FlinkSchemaUtil;
+import org.apache.iceberg.flink.source.IcebergTableSource;
 import org.apache.iceberg.util.PropertyUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /** A factory generates {@link MixedFormatDynamicSource} and {@link MixedFormatDynamicSink} */
 public class MixedDynamicTableFactory
@@ -118,6 +123,50 @@ public class MixedDynamicTableFactory
     } else {
       objectPath = new ObjectPath(identifier.getDatabaseName(), identifier.getObjectName());
     }
+    Optional<ObjectPath> originalAlias = Optional.empty();
+    if (internalCatalogBuilder != null && identifier.getObjectName().endsWith(".base")) {
+      originalAlias =
+          MixedCatalog.resolveBaseStoreAlias(
+              internalCatalogBuilder.build(), identifier.toObjectPath());
+      if (originalAlias.isPresent() && !objectPath.equals(identifier.toObjectPath())) {
+        throw new IllegalArgumentException(
+            String.format(
+                "Base store alias %s cannot be redirected to %s. Use the original alias path.",
+                identifier.asSummaryString(), objectPath.getFullName()));
+      }
+    }
+
+    Optional<ObjectPath> effectiveAlias = resolveAlias(actualBuilder, objectPath);
+    if (effectiveAlias.isPresent()) {
+      Preconditions.checkArgument(
+          BATCH.equals(context.getConfiguration().get(RUNTIME_MODE)),
+          String.format(
+              "Base store alias %s only supports batch mode. Streaming mode is not allowed.",
+              objectPath.getFullName()));
+      Map<String, String> baseReadOptions = new HashMap<>(options.toMap());
+      Preconditions.checkArgument(
+          !Boolean.parseBoolean(baseReadOptions.getOrDefault("streaming", "false")),
+          "Base store aliases support batch reads only; streaming must be false.");
+      baseReadOptions.put("streaming", "false");
+      ObjectPath parentPath = effectiveAlias.get();
+      MixedFormatTableLoader aliasLoader =
+          MixedFormatTableLoader.of(
+              TableIdentifier.of(
+                  actualCatalogName, parentPath.getDatabaseName(), parentPath.getObjectName()),
+              actualBuilder,
+              options.toMap());
+      ResolvedSchema resolvedPhysicalSchema =
+          ResolvedSchema.of(
+              context.getCatalogTable().getResolvedSchema().getColumns().stream()
+                  .filter(Column::isPhysical)
+                  .collect(Collectors.toList()));
+      return new IcebergTableSource(
+          aliasLoader,
+          TableSchema.fromResolvedSchema(resolvedPhysicalSchema),
+          baseReadOptions,
+          context.getConfiguration());
+    }
+
     MixedFormatTableLoader tableLoader =
         createTableLoader(objectPath, actualCatalogName, actualBuilder, options.toMap());
     MixedTable mixedTable = MixedFormatUtils.loadMixedTable(tableLoader);
@@ -183,10 +232,55 @@ public class MixedDynamicTableFactory
 
     ObjectIdentifier identifier = context.getObjectIdentifier();
     Map<String, String> options = catalogTable.getOptions();
+    ObjectPath identifierPath = identifier.toObjectPath();
+
+    // Bound original identifier alias is read-only, regardless of any option redirect.
+    if (internalCatalogBuilder != null && identifier.getObjectName().endsWith(".base")) {
+      Optional<ObjectPath> originalAlias =
+          MixedCatalog.resolveBaseStoreAlias(internalCatalogBuilder.build(), identifierPath);
+      if (originalAlias.isPresent()) {
+        throw new UnsupportedOperationException(
+            "Base store alias table " + identifier.asSummaryString() + " is read-only.");
+      }
+    }
+
+    ObjectPath effectiveObjectPath;
+    if (options.containsKey(MixedFormatValidator.MIXED_FORMAT_DATABASE.key())
+        && options.containsKey(MixedFormatValidator.MIXED_FORMAT_TABLE.key())) {
+      effectiveObjectPath =
+          new ObjectPath(
+              options.get(MixedFormatValidator.MIXED_FORMAT_DATABASE.key()),
+              options.get(MixedFormatValidator.MIXED_FORMAT_TABLE.key()));
+    } else {
+      effectiveObjectPath = identifierPath;
+    }
+
+    if (effectiveObjectPath.getObjectName().endsWith(".base")) {
+      InternalCatalogBuilder effectiveBuilder = internalCatalogBuilder;
+      String effectiveCatalogName = internalCatalogName;
+      if (effectiveBuilder == null || effectiveCatalogName == null) {
+        effectiveCatalogName = options.get(MixedFormatValidator.MIXED_FORMAT_CATALOG.key());
+        Preconditions.checkNotNull(
+            effectiveCatalogName,
+            String.format("%s should be set", MixedFormatValidator.MIXED_FORMAT_CATALOG.key()));
+        String amsUri = options.get(CatalogFactoryOptions.AMS_URI.key());
+        effectiveBuilder =
+            InternalCatalogBuilder.builder()
+                .amsUri(amsUri)
+                .catalogName(effectiveCatalogName)
+                .properties(options);
+      }
+
+      Optional<ObjectPath> mappedAlias = resolveAlias(effectiveBuilder, effectiveObjectPath);
+      if (mappedAlias.isPresent()) {
+        throw new UnsupportedOperationException(
+            "Base store alias table " + effectiveObjectPath.getFullName() + " is read-only.");
+      }
+    }
 
     MixedFormatTableLoader tableLoader =
         createTableLoader(
-            new ObjectPath(identifier.getDatabaseName(), identifier.getObjectName()),
+            new ObjectPath(identifierPath.getDatabaseName(), identifierPath.getObjectName()),
             internalCatalogName,
             internalCatalogBuilder,
             options);
@@ -205,6 +299,14 @@ public class MixedDynamicTableFactory
             internalCatalogName, tablePath.getDatabaseName(), tablePath.getObjectName());
 
     return MixedFormatTableLoader.of(identifier, catalogBuilder, flinkTableProperties);
+  }
+
+  private static Optional<ObjectPath> resolveAlias(
+      InternalCatalogBuilder catalogBuilder, ObjectPath objectPath) {
+    if (!objectPath.getObjectName().endsWith(".base")) {
+      return Optional.empty();
+    }
+    return MixedCatalog.resolveBaseStoreAlias(catalogBuilder.build(), objectPath);
   }
 
   @Override

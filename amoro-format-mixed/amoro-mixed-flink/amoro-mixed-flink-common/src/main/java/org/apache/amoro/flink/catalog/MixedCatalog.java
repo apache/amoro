@@ -194,6 +194,10 @@ public class MixedCatalog extends AbstractCatalog {
   @Override
   public CatalogBaseTable getTable(ObjectPath tablePath)
       throws TableNotExistException, CatalogException {
+    Optional<ObjectPath> aliasParent = resolveBaseStoreAlias(tablePath);
+    if (aliasParent.isPresent()) {
+      return getBaseStoreAliasTable(tablePath, aliasParent.get());
+    }
     TableIdentifier tableIdentifier = getTableIdentifier(tablePath);
     try {
       MixedTable table = internalCatalog.loadTable(tableIdentifier);
@@ -280,25 +284,113 @@ public class MixedCatalog extends AbstractCatalog {
         internalCatalog.name(), tablePath.getDatabaseName(), tablePath.getObjectName());
   }
 
+  /** Resolves a synthetic base store alias to its parent ObjectPath. */
+  public static Optional<ObjectPath> resolveBaseStoreAlias(
+      MixedFormatCatalog catalog, ObjectPath path) {
+    String objectName = path.getObjectName();
+    int baseSuffixIndex = objectName.lastIndexOf(".base");
+    if (baseSuffixIndex <= 0 || !objectName.endsWith(".base")) {
+      return Optional.empty();
+    }
+    String parentObjectName = objectName.substring(0, baseSuffixIndex);
+    ObjectPath parentPath = new ObjectPath(path.getDatabaseName(), parentObjectName);
+
+    TableIdentifier aliasIdentifier =
+        TableIdentifier.of(catalog.name(), path.getDatabaseName(), objectName);
+    if (catalog.tableExists(aliasIdentifier)) {
+      return Optional.empty();
+    }
+    TableIdentifier parentIdentifier =
+        TableIdentifier.of(catalog.name(), path.getDatabaseName(), parentObjectName);
+    if (catalog.tableExists(parentIdentifier)) {
+      return Optional.of(parentPath);
+    }
+    return Optional.empty();
+  }
+
+  private Optional<ObjectPath> resolveBaseStoreAlias(ObjectPath path) {
+    return resolveBaseStoreAlias(internalCatalog, path);
+  }
+
+  private void checkNotBaseStoreAlias(ObjectPath path) {
+    if (resolveBaseStoreAlias(path).isPresent()) {
+      throw new UnsupportedOperationException(
+          "Table path " + path + " is a base store alias and is read-only.");
+    }
+  }
+
+  /**
+   * Loads the table to use for partition listing.
+   *
+   * <p>Synthetic {@code .base} aliases are resolved to the parent's base store table so partition
+   * listing scans only base files. Ordinary tables and literal alias tables are loaded directly.
+   */
+  private MixedTable loadPartitionTable(ObjectPath tablePath) {
+    Optional<ObjectPath> aliasParent = resolveBaseStoreAlias(tablePath);
+    if (aliasParent.isPresent()) {
+      MixedTable parent = internalCatalog.loadTable(getTableIdentifier(aliasParent.get()));
+      UnkeyedTable baseTable =
+          parent.isKeyedTable() ? parent.asKeyedTable().baseTable() : parent.asUnkeyedTable();
+      baseTable.refresh();
+      return baseTable;
+    }
+    return internalCatalog.loadTable(getTableIdentifier(tablePath));
+  }
+
+  private CatalogBaseTable getBaseStoreAliasTable(ObjectPath aliasPath, ObjectPath parentPath)
+      throws TableNotExistException {
+    try {
+      MixedTable parent = internalCatalog.loadTable(getTableIdentifier(parentPath));
+      UnkeyedTable baseTable =
+          parent.isKeyedTable() ? parent.asKeyedTable().baseTable() : parent.asUnkeyedTable();
+      baseTable.refresh();
+
+      org.apache.flink.table.api.Schema schema =
+          toSchema(baseTable.schema(), Collections.emptyList(), Collections.emptyMap()).toSchema();
+      List<String> partitionKeys = toPartitionKeys(baseTable.spec(), baseTable.schema());
+
+      Map<String, String> properties = Maps.newHashMap(catalogBuilder.getProperties());
+      properties.putAll(parent.properties());
+      properties.put(CONNECTOR.key(), MixedDynamicTableFactory.IDENTIFIER);
+      properties.put(MixedFormatValidator.MIXED_FORMAT_CATALOG.key(), internalCatalog.name());
+      properties.put(MixedFormatValidator.MIXED_FORMAT_DATABASE.key(), aliasPath.getDatabaseName());
+      properties.put(MixedFormatValidator.MIXED_FORMAT_TABLE.key(), aliasPath.getObjectName());
+      String amsUri = catalogBuilder.getAmsUri();
+      if (amsUri != null) {
+        properties.put(CatalogFactoryOptions.AMS_URI.key(), amsUri);
+      }
+      return CatalogTable.of(schema, null, partitionKeys, properties);
+    } catch (NoSuchTableException e) {
+      throw new TableNotExistException(this.getName(), aliasPath);
+    }
+  }
+
   @Override
   public boolean tableExists(ObjectPath tablePath) throws CatalogException {
+    if (resolveBaseStoreAlias(tablePath).isPresent()) {
+      return true;
+    }
     return internalCatalog.tableExists(getTableIdentifier(tablePath));
   }
 
   @Override
   public void dropTable(ObjectPath tablePath, boolean ignoreIfNotExists) throws CatalogException {
+    checkNotBaseStoreAlias(tablePath);
     internalCatalog.dropTable(getTableIdentifier(tablePath), true);
   }
 
   @Override
   public void renameTable(ObjectPath tablePath, String newTableName, boolean ignoreIfNotExists)
       throws CatalogException {
+    checkNotBaseStoreAlias(tablePath);
+    checkNotBaseStoreAlias(new ObjectPath(tablePath.getDatabaseName(), newTableName));
     internalCatalog.renameTable(getTableIdentifier(tablePath), newTableName);
   }
 
   @Override
   public void createTable(ObjectPath tablePath, CatalogBaseTable table, boolean ignoreIfExists)
       throws CatalogException, TableAlreadyExistException {
+    checkNotBaseStoreAlias(tablePath);
     validateFlinkTable(table);
     validateColumnOrder(table);
     createAmoroTable(tablePath, table, ignoreIfExists);
@@ -356,6 +448,7 @@ public class MixedCatalog extends AbstractCatalog {
   @Override
   public void alterTable(ObjectPath tablePath, CatalogBaseTable newTable, boolean ignoreIfNotExists)
       throws CatalogException, TableNotExistException {
+    checkNotBaseStoreAlias(tablePath);
     validateFlinkTable(newTable);
 
     TableIdentifier tableIdentifier = getTableIdentifier(tablePath);
@@ -395,9 +488,8 @@ public class MixedCatalog extends AbstractCatalog {
       throws CatalogException, TableNotPartitionedException, PartitionSpecInvalidException {
     checkNotNull(tablePath, "Table path cannot be null");
     checkNotNull(partitionSpec, "CatalogPartitionSpec cannot be null");
-    TableIdentifier tableIdentifier = getTableIdentifier(tablePath);
-    checkValidPartitionSpec(
-        partitionSpec, internalCatalog.loadTable(tableIdentifier).spec(), tablePath);
+    MixedTable partitionTable = loadPartitionTable(tablePath);
+    checkValidPartitionSpec(partitionSpec, partitionTable.spec(), tablePath);
     List<CatalogPartitionSpec> catalogPartitionSpecs = listPartitions(tablePath);
     return catalogPartitionSpecs.stream()
         .filter(spec -> spec.equals(partitionSpec))
@@ -408,8 +500,7 @@ public class MixedCatalog extends AbstractCatalog {
   public List<CatalogPartitionSpec> listPartitionsByFilter(
       ObjectPath tablePath, List<Expression> filters)
       throws CatalogException, TableNotPartitionedException {
-    TableIdentifier tableIdentifier = getTableIdentifier(tablePath);
-    MixedTable mixedTable = internalCatalog.loadTable(tableIdentifier);
+    MixedTable mixedTable = loadPartitionTable(tablePath);
 
     org.apache.iceberg.expressions.Expression filter;
     List<org.apache.iceberg.expressions.Expression> expressions =
