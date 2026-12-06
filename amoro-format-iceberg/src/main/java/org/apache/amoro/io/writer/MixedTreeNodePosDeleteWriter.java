@@ -21,7 +21,6 @@ package org.apache.amoro.io.writer;
 import org.apache.amoro.data.DataTreeNode;
 import org.apache.amoro.io.AuthenticatedFileIO;
 import org.apache.amoro.shade.guava32.com.google.common.collect.Maps;
-import org.apache.amoro.table.TableProperties;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.PartitionSpec;
@@ -31,18 +30,14 @@ import org.apache.iceberg.encryption.EncryptionManager;
 import org.apache.iceberg.io.DeleteWriteResult;
 import org.apache.iceberg.io.FileAppenderFactory;
 import org.apache.iceberg.io.FileWriter;
-import org.apache.iceberg.util.PropertyUtil;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
 /**
- * Positional delete file writer for iceberg tables. Write to different delete file for every data
- * file. The output delete files are named with pattern:
- * {data_file_name}-delete-{delete_file_suffix}.
+ * Writes one position delete file per tree node with buffered deletes.
  *
  * @param <T> to indicate the record data type.
  */
@@ -65,45 +60,6 @@ public class MixedTreeNodePosDeleteWriter<T>
   private final String location;
 
   private final PartitionSpec spec;
-  private final double heapUsageRatioThreshold;
-  private final long recordsNumThreshold;
-  private final int heapFlushMinRecords;
-
-  public MixedTreeNodePosDeleteWriter(
-      FileAppenderFactory<T> appenderFactory,
-      FileFormat format,
-      StructLike partition,
-      AuthenticatedFileIO fileIO,
-      EncryptionManager encryptionManager,
-      Long transactionId,
-      String location,
-      PartitionSpec spec,
-      Map<String, String> properties) {
-    Map<String, String> safeProperties = properties == null ? Collections.emptyMap() : properties;
-    this.appenderFactory = appenderFactory;
-    this.format = format;
-    this.partition = partition;
-    this.fileIO = fileIO;
-    this.encryptionManager = encryptionManager;
-    this.transactionId = transactionId;
-    this.location = location;
-    this.spec = spec;
-    this.heapUsageRatioThreshold =
-        PropertyUtil.propertyAsDouble(
-            safeProperties,
-            TableProperties.POS_DELETE_FLUSH_HEAP_RATIO,
-            TableProperties.POS_DELETE_FLUSH_HEAP_RATIO_DEFAULT);
-    this.recordsNumThreshold =
-        PropertyUtil.propertyAsLong(
-            safeProperties,
-            TableProperties.POS_DELETE_FLUSH_RECORDS,
-            TableProperties.POS_DELETE_FLUSH_RECORDS_DEFAULT);
-    this.heapFlushMinRecords =
-        PropertyUtil.propertyAsInt(
-            safeProperties,
-            TableProperties.POS_DELETE_FLUSH_HEAP_MIN_RECORDS,
-            TableProperties.POS_DELETE_FLUSH_HEAP_MIN_RECORDS_DEFAULT);
-  }
 
   public MixedTreeNodePosDeleteWriter(
       FileAppenderFactory<T> appenderFactory,
@@ -114,16 +70,14 @@ public class MixedTreeNodePosDeleteWriter<T>
       Long transactionId,
       String location,
       PartitionSpec spec) {
-    this(
-        appenderFactory,
-        format,
-        partition,
-        fileIO,
-        encryptionManager,
-        transactionId,
-        location,
-        spec,
-        Collections.emptyMap());
+    this.appenderFactory = appenderFactory;
+    this.format = format;
+    this.partition = partition;
+    this.fileIO = fileIO;
+    this.encryptionManager = encryptionManager;
+    this.transactionId = transactionId;
+    this.location = location;
+    this.spec = spec;
   }
 
   @Override
@@ -145,7 +99,7 @@ public class MixedTreeNodePosDeleteWriter<T>
   }
 
   private SortedPosDeleteWriter<T> generatePosDelete(DataTreeNode treeNode) {
-    return new SortedPosDeleteWriter<>(
+    return SortedPosDeleteWriter.newPositionOnlyWriter(
         appenderFactory,
         new CommonOutputFileFactory(
             location, spec, format, fileIO, encryptionManager, 0, 0, transactionId),
@@ -153,10 +107,7 @@ public class MixedTreeNodePosDeleteWriter<T>
         format,
         treeNode.mask(),
         treeNode.index(),
-        partition,
-        recordsNumThreshold,
-        heapUsageRatioThreshold,
-        heapFlushMinRecords);
+        partition);
   }
 
   public List<DeleteFile> complete() throws IOException {

@@ -27,9 +27,12 @@ import org.apache.amoro.table.BaseTable;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.StructLike;
+import org.apache.iceberg.deletes.DeleteGranularity;
 import org.apache.iceberg.deletes.PositionDelete;
 import org.apache.iceberg.deletes.PositionDeleteWriter;
+import org.apache.iceberg.deletes.SortingPositionOnlyDeleteWriter;
 import org.apache.iceberg.encryption.EncryptedOutputFile;
+import org.apache.iceberg.io.DeleteWriteResult;
 import org.apache.iceberg.io.FileAppenderFactory;
 import org.apache.iceberg.types.Comparators;
 import org.apache.iceberg.util.CharSequenceSet;
@@ -49,27 +52,6 @@ import java.util.Map;
  */
 public class SortedPosDeleteWriter<T> implements Closeable {
   private static final long DEFAULT_RECORDS_NUM_THRESHOLD = Long.MAX_VALUE;
-  private static final Runtime RUNTIME = Runtime.getRuntime();
-  // Note: totalMemory/freeMemory only reflect the currently allocated heap, not max heap.
-  // When the heap has not fully expanded, usedMemory() can be underestimated and delay flushes.
-  private static final HeapUsageProvider RUNTIME_HEAP_USAGE =
-      new HeapUsageProvider() {
-        @Override
-        public long maxMemory() {
-          return RUNTIME.maxMemory();
-        }
-
-        @Override
-        public long usedMemory() {
-          return RUNTIME.totalMemory() - RUNTIME.freeMemory();
-        }
-      };
-
-  interface HeapUsageProvider {
-    long maxMemory();
-
-    long usedMemory();
-  }
 
   private final Map<CharSequenceWrapper, List<PosRow<T>>> posDeletes = Maps.newHashMap();
   private final List<DeleteFile> completedFiles = Lists.newArrayList();
@@ -82,60 +64,11 @@ public class SortedPosDeleteWriter<T> implements Closeable {
   private final FileFormat format;
   private final TaskWriterKey writerKey;
   private final long recordsNumThreshold;
-  private final double heapUsageRatioThreshold;
-  private final int heapFlushMinRecords;
-  private final HeapUsageProvider heapUsageProvider;
+  private final boolean positionOnly;
+  private final PositionDelete<T> positionOnlyDelete;
 
   private int records = 0;
-
-  public SortedPosDeleteWriter(
-      FileAppenderFactory<T> appenderFactory,
-      OutputFileFactory fileFactory,
-      AuthenticatedFileIO io,
-      FileFormat format,
-      long mask,
-      long index,
-      StructLike partitionKey,
-      long recordsNumThreshold,
-      double heapUsageRatioThreshold,
-      int heapFlushMinRecords) {
-    this(
-        appenderFactory,
-        fileFactory,
-        io,
-        format,
-        mask,
-        index,
-        partitionKey,
-        recordsNumThreshold,
-        heapUsageRatioThreshold,
-        heapFlushMinRecords,
-        RUNTIME_HEAP_USAGE);
-  }
-
-  SortedPosDeleteWriter(
-      FileAppenderFactory<T> appenderFactory,
-      OutputFileFactory fileFactory,
-      AuthenticatedFileIO io,
-      FileFormat format,
-      long mask,
-      long index,
-      StructLike partitionKey,
-      long recordsNumThreshold,
-      double heapUsageRatioThreshold,
-      int heapFlushMinRecords,
-      HeapUsageProvider heapUsageProvider) {
-    this.appenderFactory = appenderFactory;
-    this.fileFactory = fileFactory;
-    this.io = io;
-    this.format = format;
-    this.writerKey =
-        new TaskWriterKey(partitionKey, DataTreeNode.of(mask, index), DataFileType.POS_DELETE_FILE);
-    this.recordsNumThreshold = recordsNumThreshold;
-    this.heapUsageRatioThreshold = heapUsageRatioThreshold;
-    this.heapFlushMinRecords = heapFlushMinRecords;
-    this.heapUsageProvider = heapUsageProvider;
-  }
+  private SortingPositionOnlyDeleteWriter<T> positionOnlyWriter;
 
   public SortedPosDeleteWriter(
       FileAppenderFactory<T> appenderFactory,
@@ -155,8 +88,49 @@ public class SortedPosDeleteWriter<T> implements Closeable {
         index,
         partitionKey,
         recordsNumThreshold,
-        0d,
-        0);
+        false);
+  }
+
+  private SortedPosDeleteWriter(
+      FileAppenderFactory<T> appenderFactory,
+      OutputFileFactory fileFactory,
+      AuthenticatedFileIO io,
+      FileFormat format,
+      long mask,
+      long index,
+      StructLike partitionKey,
+      long recordsNumThreshold,
+      boolean positionOnly) {
+    this.appenderFactory = appenderFactory;
+    this.fileFactory = fileFactory;
+    this.io = io;
+    this.format = format;
+    this.writerKey =
+        new TaskWriterKey(partitionKey, DataTreeNode.of(mask, index), DataFileType.POS_DELETE_FILE);
+    this.recordsNumThreshold = recordsNumThreshold;
+    this.positionOnly = positionOnly;
+    this.positionOnlyDelete = positionOnly ? PositionDelete.create() : null;
+  }
+
+  /** Creates a writer that uses bitmaps to buffer positions and writes them on close. */
+  public static <T> SortedPosDeleteWriter<T> newPositionOnlyWriter(
+      FileAppenderFactory<T> appenderFactory,
+      OutputFileFactory fileFactory,
+      AuthenticatedFileIO io,
+      FileFormat format,
+      long mask,
+      long index,
+      StructLike partitionKey) {
+    return new SortedPosDeleteWriter<>(
+        appenderFactory,
+        fileFactory,
+        io,
+        format,
+        mask,
+        index,
+        partitionKey,
+        DEFAULT_RECORDS_NUM_THRESHOLD,
+        true);
   }
 
   public SortedPosDeleteWriter(
@@ -175,9 +149,7 @@ public class SortedPosDeleteWriter<T> implements Closeable {
         mask,
         index,
         partitionKey,
-        DEFAULT_RECORDS_NUM_THRESHOLD,
-        0d,
-        0);
+        DEFAULT_RECORDS_NUM_THRESHOLD);
   }
 
   public SortedPosDeleteWriter(
@@ -194,31 +166,7 @@ public class SortedPosDeleteWriter<T> implements Closeable {
         0,
         0,
         partitionKey,
-        DEFAULT_RECORDS_NUM_THRESHOLD,
-        0d,
-        0);
-  }
-
-  public SortedPosDeleteWriter(
-      FileAppenderFactory<T> appenderFactory,
-      OutputFileFactory fileFactory,
-      AuthenticatedFileIO io,
-      FileFormat format,
-      StructLike partitionKey,
-      long recordsNumThreshold,
-      double heapUsageRatioThreshold,
-      int heapFlushMinRecords) {
-    this(
-        appenderFactory,
-        fileFactory,
-        io,
-        format,
-        0,
-        0,
-        partitionKey,
-        recordsNumThreshold,
-        heapUsageRatioThreshold,
-        heapFlushMinRecords);
+        DEFAULT_RECORDS_NUM_THRESHOLD);
   }
 
   public void delete(CharSequence path, long pos) {
@@ -226,6 +174,22 @@ public class SortedPosDeleteWriter<T> implements Closeable {
   }
 
   public void delete(CharSequence path, long pos, T row) {
+    if (positionOnly) {
+      if (row != null) {
+        throw new IllegalArgumentException("Position-only delete writer cannot write row data");
+      }
+      if (positionOnlyWriter == null) {
+        positionOnlyWriter =
+            new SortingPositionOnlyDeleteWriter<>(
+                () ->
+                    appenderFactory.newPosDeleteWriter(
+                        fileFactory.newOutputFile(writerKey), format, writerKey.getPartitionKey()),
+                DeleteGranularity.PARTITION);
+      }
+      positionOnlyWriter.write(positionOnlyDelete.set(path.toString(), pos));
+      return;
+    }
+
     List<PosRow<T>> posRows = posDeletes.get(wrapper.set(path));
     if (posRows != null) {
       posRows.add(PosRow.of(pos, row));
@@ -235,17 +199,7 @@ public class SortedPosDeleteWriter<T> implements Closeable {
 
     records += 1;
 
-    // Avoid querying JVM memory on every delete (may be costly on some JDKs).
-    // Sample heap usage every heapFlushMinRecords records at most.
-    boolean flushByHeap = false;
-    if (heapUsageRatioThreshold > 0 && heapUsageRatioThreshold < 1) {
-      int checkInterval = Math.max(1, heapFlushMinRecords);
-      if (records % checkInterval == 0) {
-        flushByHeap = shouldFlushByHeap();
-      }
-    }
-
-    if (records >= recordsNumThreshold || flushByHeap) {
+    if (records >= recordsNumThreshold) {
       flushDeletes();
     }
   }
@@ -261,14 +215,22 @@ public class SortedPosDeleteWriter<T> implements Closeable {
   }
 
   public boolean isEmpty() {
-    return posDeletes.isEmpty();
+    return positionOnlyWriter == null && posDeletes.isEmpty();
   }
 
   @Override
   public void close() throws IOException {
     io.doAs(
         () -> {
-          flushDeletes();
+          if (positionOnlyWriter != null) {
+            positionOnlyWriter.close();
+            DeleteWriteResult result = positionOnlyWriter.result();
+            completedFiles.addAll(result.deleteFiles());
+            referencedDataFiles.addAll(result.referencedDataFiles());
+            positionOnlyWriter = null;
+          } else {
+            flushDeletes();
+          }
           return null;
         });
   }
@@ -317,24 +279,6 @@ public class SortedPosDeleteWriter<T> implements Closeable {
 
     // Add the completed delete files.
     completedFiles.add(writer.toDeleteFile());
-  }
-
-  private boolean shouldFlushByHeap() {
-    // Guard: allow disabling heap-based flushing by setting an invalid ratio.
-    if (heapUsageRatioThreshold <= 0 || heapUsageRatioThreshold >= 1) {
-      return false;
-    }
-    // Guard: avoid flushing too frequently on small buffers.
-    if (records < Math.max(1, heapFlushMinRecords)) {
-      return false;
-    }
-    long max = heapUsageProvider.maxMemory();
-    if (max <= 0) {
-      return false;
-    }
-    // Approximate current heap usage; do not force GC here.
-    long used = heapUsageProvider.usedMemory();
-    return used >= (long) (max * heapUsageRatioThreshold);
   }
 
   private static class PosRow<R> {

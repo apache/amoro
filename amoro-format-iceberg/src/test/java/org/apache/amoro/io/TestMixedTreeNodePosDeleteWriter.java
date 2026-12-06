@@ -75,8 +75,7 @@ public class TestMixedTreeNodePosDeleteWriter extends TableTestBase {
             table.encryption(),
             1L,
             table.location(),
-            table.spec(),
-            table.properties());
+            table.spec());
 
     writer.setTreeNode(DataTreeNode.ofId(4));
     writer.delete("a", 0);

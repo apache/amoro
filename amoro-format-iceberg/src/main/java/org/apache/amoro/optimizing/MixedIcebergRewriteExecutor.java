@@ -55,8 +55,7 @@ public class MixedIcebergRewriteExecutor extends AbstractRewriteFilesExecutor {
         encryptionManager(),
         getTransactionId(input.rePosDeletedDataFilesForMixed()),
         baseLocation(),
-        table.spec(),
-        table.properties());
+        table.spec());
   }
 
   @Override
