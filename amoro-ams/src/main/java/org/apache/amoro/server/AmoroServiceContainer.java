@@ -129,6 +129,8 @@ public class AmoroServiceContainer {
   private HAState haState = HAState.INITIALIZING;
   private AmsAssignService amsAssignService;
   private BucketAssignStore bucketAssignStore;
+  /** Identity this node registers with in {@link #bucketAssignStore}; master-slave mode only. */
+  private AmsServerInfo selfServerInfo;
 
   public AmoroServiceContainer() throws Exception {
     initConfig();
@@ -221,25 +223,33 @@ public class AmoroServiceContainer {
   public void startBaseServices() throws Exception {
     startRestServices();
     if (IS_MASTER_SLAVE_MODE) {
-      bucketAssignStore = BucketAssignStoreFactory.create(serviceConfig);
+      bucketAssignStore = createBucketAssignStore();
+      // The optimizing service must be up before this node becomes discoverable, otherwise the
+      // leader could assign buckets to a node that cannot serve them yet.
       startOptimizingService();
-      // Register this node so AmsAssignService (leader) can discover it and assign buckets.
-      if (haContainer != null) {
-        AmsServerInfo amsServerInfo = haContainer.getOptimizingServiceServerInfo();
-        bucketAssignStore.registerNode(amsServerInfo);
-        LOG.info("Registered node {} to bucket assignment store", amsServerInfo);
-      }
+      // Register this node so AmsAssignService (leader) can discover it and assign buckets. The
+      // node identity comes from the configuration: the store does not depend on the HA container.
+      selfServerInfo = BucketAssignStoreFactory.buildSelfServerInfo(serviceConfig);
+      bucketAssignStore.registerNode(selfServerInfo);
+      LOG.info("Registered node {} to bucket assignment store", selfServerInfo);
     }
     if (haState == HAState.INITIALIZING) {
       haState = HAState.FOLLOWER;
     }
   }
 
+  /** Creates the bucket assignment store this node registers itself with. */
+  @VisibleForTesting
+  BucketAssignStore createBucketAssignStore() {
+    return BucketAssignStoreFactory.create(serviceConfig);
+  }
+
   /**
    * Create optimizing service objects, register handler chains, initialize table service, and start
    * the Thrift servers.
    */
-  private void startOptimizingService() throws Exception {
+  @VisibleForTesting
+  void startOptimizingService() throws Exception {
     // Load process factories and build action coordinators from default table runtime factory.
     TableProcessFactoryManager tableProcessFactoryManager = new TableProcessFactoryManager();
     tableProcessFactoryManager.initialize();
@@ -341,10 +351,10 @@ public class AmoroServiceContainer {
   public void stopBaseServices() {
     disposeRestService();
     if (IS_MASTER_SLAVE_MODE) {
-      if (bucketAssignStore != null && haContainer != null) {
+      if (bucketAssignStore != null) {
         try {
-          bucketAssignStore.removeNode(haContainer.getOptimizingServiceServerInfo());
-          LOG.info("Unregistered this node from bucket assignment store");
+          bucketAssignStore.removeNode(selfServerInfo);
+          LOG.info("Unregistered node {} from bucket assignment store", selfServerInfo);
         } catch (Exception e) {
           LOG.warn("Failed to unregister node from bucket assignment store", e);
         }

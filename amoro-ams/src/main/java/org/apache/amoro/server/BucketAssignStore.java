@@ -27,6 +27,11 @@ import java.util.Map;
 /**
  * Interface for storing and retrieving bucket ID assignments to AMS nodes. Different
  * implementations can use different storage backends (e.g., ZooKeeper, database).
+ *
+ * <p>The store is independent of leader election and is used by every node. Methods come in two
+ * groups: membership ({@link #registerNode}, {@link #removeNode}, {@link #getAliveNodes}), written
+ * by each node about itself, and assignment (save/get/remove assignments and update times), written
+ * only by the leader.
  */
 public interface BucketAssignStore {
 
@@ -66,16 +71,19 @@ public interface BucketAssignStore {
   Map<AmsServerInfo, List<String>> getAllAssignments() throws BucketAssignStoreException;
 
   /**
-   * Get all alive AMS nodes that have bucket assignments. Used by optimizers in master-slave mode
-   * to discover all AMS optimizing endpoints.
+   * Get all alive AMS nodes, i.e. the nodes that registered themselves through {@link
+   * #registerNode(AmsServerInfo)} and have not been unregistered or lost. Used by the leader to
+   * assign buckets and by optimizers in master-slave mode to discover all AMS optimizing endpoints.
    *
-   * @return List of AmsServerInfo for all nodes with bucket assignments, empty list if none
+   * @return List of AmsServerInfo for all alive nodes, empty list if none
    * @throws BucketAssignStoreException If retrieval operation fails
    */
   List<AmsServerInfo> getAliveNodes() throws BucketAssignStoreException;
 
   /**
-   * Register this node in the store so it can be discovered by {@link #getAliveNodes()}.
+   * Register this node in the store so it can be discovered by {@link #getAliveNodes()}. Called by
+   * every node (not only the leader) about itself, and keeps the registration alive until {@link
+   * #removeNode(AmsServerInfo)} or {@link #close()} is called.
    *
    * @param serverInfo this node's server info
    * @throws BucketAssignStoreException If registration fails
@@ -83,7 +91,11 @@ public interface BucketAssignStore {
   void registerNode(AmsServerInfo serverInfo) throws BucketAssignStoreException;
 
   /**
-   * Remove this node's registration from the store.
+   * Remove this node's registration from the store so {@link #getAliveNodes()} no longer reports
+   * it, and mark it as leaving. Called by a node about itself when it shuts down. The bucket
+   * assignments of the node are deliberately kept, so that the leader can see which buckets it held
+   * and hand them over right away (without waiting for the offline timeout); only the assigner may
+   * remove them, after redistributing their buckets.
    *
    * @param serverInfo this node's server info
    * @throws BucketAssignStoreException If removal fails

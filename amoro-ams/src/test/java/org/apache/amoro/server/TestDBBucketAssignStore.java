@@ -19,6 +19,8 @@
 package org.apache.amoro.server;
 
 import org.apache.amoro.client.AmsServerInfo;
+import org.apache.amoro.server.persistence.PersistentBase;
+import org.apache.amoro.server.persistence.mapper.BucketAssignMapper;
 import org.apache.amoro.server.table.DerbyPersistence;
 import org.junit.After;
 import org.junit.Assert;
@@ -32,10 +34,11 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /** Test for {@link DBBucketAssignStore} using an embedded Derby database. */
-public class TestDBBucketAssignStore {
+public class TestDBBucketAssignStore extends PersistentBase {
 
   private static final String CLUSTER_NAME = "test-cluster";
   private static final long HEARTBEAT_TTL_MS = TimeUnit.SECONDS.toMillis(60);
+  private static final long HEARTBEAT_INTERVAL_MS = 50;
 
   @ClassRule public static DerbyPersistence DERBY = new DerbyPersistence();
 
@@ -45,7 +48,7 @@ public class TestDBBucketAssignStore {
 
   @Before
   public void setUp() throws Exception {
-    assignStore = new DBBucketAssignStore(CLUSTER_NAME, HEARTBEAT_TTL_MS);
+    assignStore = new DBBucketAssignStore(CLUSTER_NAME, HEARTBEAT_TTL_MS, HEARTBEAT_INTERVAL_MS);
 
     node1 = new AmsServerInfo();
     node1.setHost("127.0.0.1");
@@ -56,6 +59,10 @@ public class TestDBBucketAssignStore {
     node2.setHost("127.0.0.2");
     node2.setThriftBindPort(1261);
     node2.setRestBindPort(1631);
+
+    // Rows survive unregistration (their assignments are kept), so start from a clean table
+    deleteRow(node1);
+    deleteRow(node2);
   }
 
   @After
@@ -69,6 +76,8 @@ public class TestDBBucketAssignStore {
       }
       assignStore.close();
     }
+    deleteRow(node1);
+    deleteRow(node2);
   }
 
   @Test
@@ -120,6 +129,84 @@ public class TestDBBucketAssignStore {
     // Should not throw
     assignStore.removeNode(node1);
     Assert.assertEquals(0, assignStore.getAliveNodes().size());
+  }
+
+  /** Unregistering only drops the membership; the assignments are left for the assigner. */
+  @Test
+  public void testRemoveNodeKeepsAssignments() throws Exception {
+    assignStore.registerNode(node1);
+    assignStore.saveAssignments(node1, Arrays.asList("1", "2"));
+
+    Assert.assertTrue(assignStore.getLastUpdateTime(node1) > 0);
+
+    assignStore.removeNode(node1);
+
+    Assert.assertEquals(0, assignStore.getAliveNodes().size());
+    Assert.assertEquals(Arrays.asList("1", "2"), assignStore.getAssignments(node1));
+    Assert.assertEquals("The heartbeat must be reset", Long.valueOf(0), heartbeatTs(node1));
+    // Reset so that the assigner hands the buckets over without waiting for the offline timeout
+    Assert.assertEquals(
+        "The last update time must be reset", 0, assignStore.getLastUpdateTime(node1));
+  }
+
+  /**
+   * The leader writes assignments only: a node it assigns buckets to is not alive because of it.
+   */
+  @Test
+  public void testSaveAssignmentsDoesNotWriteHeartbeat() throws Exception {
+    assignStore.saveAssignments(node2, Arrays.asList("3", "4"));
+
+    Assert.assertEquals(Long.valueOf(0), heartbeatTs(node2));
+    Assert.assertEquals(0, assignStore.getAliveNodes().size());
+  }
+
+  /** The store keeps its own heartbeat fresh, independently of the HA container. */
+  @Test
+  public void testRegisterNodeKeepsHeartbeatFresh() throws Exception {
+    assignStore.registerNode(node1);
+    long registeredAt = heartbeatTs(node1);
+    Assert.assertNotNull(registeredAt);
+
+    // The heartbeat task refreshes the timestamp on every beat
+    long deadline = System.currentTimeMillis() + 5000;
+    while (heartbeatTs(node1) <= registeredAt && System.currentTimeMillis() < deadline) {
+      Thread.sleep(HEARTBEAT_INTERVAL_MS);
+    }
+    Assert.assertTrue(
+        "The heartbeat must be renewed after registration", heartbeatTs(node1) > registeredAt);
+    Assert.assertEquals(1, assignStore.getAliveNodes().size());
+  }
+
+  /** Once unregistered the heartbeat must stay cleared instead of being renewed again. */
+  @Test
+  public void testRemoveNodeStopsHeartbeat() throws Exception {
+    assignStore.registerNode(node1);
+    Assert.assertTrue("A registered node has a heartbeat", heartbeatTs(node1) > 0);
+
+    assignStore.removeNode(node1);
+    // Give the heartbeat task several beats in which it must not write anything
+    Thread.sleep(HEARTBEAT_INTERVAL_MS * 6);
+
+    Assert.assertEquals(Long.valueOf(0), heartbeatTs(node1));
+    Assert.assertEquals(0, assignStore.getAliveNodes().size());
+  }
+
+  /** Unregistering keeps the row (with its assignments), so tests must clean up themselves. */
+  private void deleteRow(AmsServerInfo serverInfo) {
+    doAs(
+        BucketAssignMapper.class,
+        mapper ->
+            mapper.deleteByNode(
+                CLUSTER_NAME, serverInfo.getHost() + ":" + serverInfo.getThriftBindPort()));
+  }
+
+  private Long heartbeatTs(AmsServerInfo serverInfo) {
+    return getAs(
+            BucketAssignMapper.class,
+            mapper ->
+                mapper.selectByNode(
+                    CLUSTER_NAME, serverInfo.getHost() + ":" + serverInfo.getThriftBindPort()))
+        .getNodeHeartbeatTs();
   }
 
   @Test
@@ -183,21 +270,21 @@ public class TestDBBucketAssignStore {
   }
 
   /**
-   * Concurrent-heartbeat regression (review P2): the HA container's heartbeat uses the same
-   * UPDATE-then-INSERT upsert pattern as registerNode() and starts before registration. If the
-   * heartbeat inserts the node after registerNode()'s UPDATE returned zero, the naive INSERT fails
-   * with a duplicate key and propagates out of startBaseServices(), killing AMS startup.
-   * registerNode() must tolerate this interleaving.
+   * Concurrent-registration regression: another writer (a second registration or the heartbeat
+   * task) may insert this node after registerNode()'s UPDATE returned zero, leaving registerNode()
+   * with a duplicate-key INSERT. That must not propagate out of startBaseServices(), which would
+   * kill AMS startup.
    */
   @Test
-  public void testRegisterNodeToleratesConcurrentHeartbeatInsert() throws Exception {
-    // Pre-insert the row exactly the way the HA heartbeat's upsertNodeHeartbeat() would when
-    // it wins the race: same (cluster_name, node_key), heartbeat + last_update set, no
-    // assignments yet. This leaves registerNode() with a duplicate-key INSERT.
-    // Insert via a second store instance simulating the heartbeat thread
-    DBBucketAssignStore heartbeatStore = new DBBucketAssignStore(CLUSTER_NAME, HEARTBEAT_TTL_MS);
-    heartbeatStore.registerNode(node1); // heartbeat thread wins the race and inserts first
-    heartbeatStore.close();
+  public void testRegisterNodeToleratesConcurrentInsert() throws Exception {
+    // Insert the row exactly as a concurrent writer would when it wins the race: same
+    // (cluster_name, node_key), heartbeat + last_update set, no assignments yet. This leaves
+    // registerNode() with a duplicate-key INSERT.
+    // Insert via a second store instance simulating the concurrent writer
+    DBBucketAssignStore otherStore =
+        new DBBucketAssignStore(CLUSTER_NAME, HEARTBEAT_TTL_MS, HEARTBEAT_INTERVAL_MS);
+    otherStore.registerNode(node1); // the concurrent writer inserts first
+    otherStore.close();
 
     // The main registration runs afterwards and must not fail even though the row already
     // exists (heartbeat inserted it first).

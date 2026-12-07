@@ -167,6 +167,79 @@ public class TestAmsAssignService {
     Assert.assertEquals("Node1 should have all buckets", 100, remainingBuckets.size());
   }
 
+  /**
+   * Graceful-leave regression: a node that unregisters itself on shutdown must hand over its
+   * buckets on the very next run, without waiting for the offline timeout.
+   */
+  @Test
+  public void testGracefulLeaveHandsOverBucketsImmediately() throws Exception {
+    mockAssignStore.registerNode(node2);
+    assignService.doAssign();
+    Assert.assertEquals(2, mockAssignStore.getAllAssignments().size());
+
+    mockAssignStore.removeNode(node2);
+
+    // No wait for the offline timeout (50 ms in this test): the next run must already hand over
+    assignService.doAssign();
+
+    Map<AmsServerInfo, List<String>> newAssignments = mockAssignStore.getAllAssignments();
+    Assert.assertEquals("Only the remaining node keeps assignments", 1, newAssignments.size());
+    List<String> node1Buckets = findBucketsByHost(newAssignments, node1.getHost());
+    Assert.assertNotNull(node1Buckets);
+    Assert.assertEquals("Node1 must take over all buckets", 100, node1Buckets.size());
+  }
+
+  /**
+   * A node that left and came back before the assigner ran keeps its assignments: it is alive
+   * again, so it must not be treated as offline.
+   */
+  @Test
+  public void testFastRestartAfterGracefulLeaveKeepsAssignments() throws Exception {
+    mockAssignStore.registerNode(node2);
+    assignService.doAssign();
+    List<String> node2BucketsBefore =
+        new ArrayList<>(findBucketsByHost(mockAssignStore.getAllAssignments(), node2.getHost()));
+
+    mockAssignStore.removeNode(node2);
+    mockAssignStore.registerNode(node2);
+    assignService.doAssign();
+
+    List<String> node2BucketsAfter =
+        findBucketsByHost(mockAssignStore.getAllAssignments(), node2.getHost());
+    Assert.assertEquals(node2BucketsBefore, node2BucketsAfter);
+  }
+
+  /** Reconciliation regression: buckets that no node holds anymore are assigned again. */
+  @Test
+  public void testLostAssignmentsAreRecovered() throws Exception {
+    mockAssignStore.registerNode(node2);
+    assignService.doAssign();
+
+    // No node change: part of the assignments simply disappears from the store
+    mockAssignStore.dropAssignments(node1, 30);
+    mockAssignStore.dropAssignments(node2, 20);
+    int totalBefore =
+        mockAssignStore.getAllAssignments().values().stream().mapToInt(List::size).sum();
+    Assert.assertEquals(50, totalBefore);
+
+    assignService.doAssign();
+
+    Map<AmsServerInfo, List<String>> newAssignments = mockAssignStore.getAllAssignments();
+    int totalAfter = newAssignments.values().stream().mapToInt(List::size).sum();
+    Assert.assertEquals("All buckets must be assigned again", 100, totalAfter);
+
+    List<Integer> bucketCounts = new ArrayList<>();
+    Set<String> distinctBuckets = new HashSet<>();
+    for (List<String> buckets : newAssignments.values()) {
+      bucketCounts.add(buckets.size());
+      distinctBuckets.addAll(buckets);
+    }
+    Assert.assertEquals("No bucket may be assigned twice", 100, distinctBuckets.size());
+    int max = bucketCounts.stream().mapToInt(Integer::intValue).max().orElse(0);
+    int min = bucketCounts.stream().mapToInt(Integer::intValue).min().orElse(0);
+    Assert.assertTrue("Difference should be at most 1", max - min <= 1);
+  }
+
   @Test
   public void testNewNodeIncrementalAssignment() throws Exception {
     // Initial assignment - all buckets to node1
@@ -734,9 +807,23 @@ public class TestAmsAssignService {
       lastUpdateTimes.put(nodeKey, System.currentTimeMillis());
     }
 
+    /**
+     * Mirrors the real stores: the node leaves the alive list and its last update time is reset,
+     * but its assignments are kept for the assigner to redistribute.
+     */
     @Override
     public void removeNode(AmsServerInfo serverInfo) throws BucketAssignStoreException {
-      removeAssignments(serverInfo);
+      String nodeKey = getNodeKey(serverInfo);
+      nodeInfoMap.remove(nodeKey);
+      lastUpdateTimes.put(nodeKey, 0L);
+    }
+
+    /** Simulate assignments getting lost in the store (e.g. edited or half-written data). */
+    void dropAssignments(AmsServerInfo serverInfo, int count) {
+      List<String> buckets = assignments.get(getNodeKey(serverInfo));
+      for (int i = 0; i < count && buckets != null && !buckets.isEmpty(); i++) {
+        buckets.remove(buckets.size() - 1);
+      }
     }
 
     /** Simulate a node going offline: remove from alive list but keep its assignments. */

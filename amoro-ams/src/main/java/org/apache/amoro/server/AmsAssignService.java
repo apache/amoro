@@ -127,16 +127,27 @@ public class AmsAssignService {
           detectNodeChanges(aliveNodes, currentAssignments, aliveNodeMap, normalized.assignedNodes);
 
       if (!change.needReassign()) {
-        // Even if no node changes, check if current assignments are balanced.
-        // This handles cases where previous rebalancing was incomplete or
-        // assignments became uneven due to historical reasons.
-        if (isUnbalanced(aliveNodes, normalized.assignments)) {
-          LOG.info(
-              "No node changes detected, but current assignments are unbalanced. Performing rebalance...");
+        // Even if no node changes, reconcile the assignments with the full bucket set. This
+        // handles cases where previous rebalancing was incomplete, assignments became uneven or
+        // got lost (e.g. a leader crashed between two writes, or store data was edited).
+        List<String> unassignedBuckets = findUnassignedBuckets(normalized.assignments);
+        boolean unbalanced = isUnbalanced(aliveNodes, normalized.assignments);
+        if (unbalanced || !unassignedBuckets.isEmpty()) {
           List<String> allBuckets = generateBucketIds();
           Map<AmsServerInfo, List<String>> newAssignments =
               buildNewAssignments(aliveNodes, new HashSet<>(), normalized.assignments);
-          rebalanceExistingAssignments(aliveNodes, allBuckets, newAssignments);
+          if (!unassignedBuckets.isEmpty()) {
+            LOG.warn(
+                "No node changes detected, but {} buckets are assigned to no node. Assigning them: {}",
+                unassignedBuckets.size(),
+                unassignedBuckets);
+            rebalance(aliveNodes, new HashSet<>(), new ArrayList<>(), allBuckets, newAssignments);
+          }
+          if (isUnbalanced(aliveNodes, newAssignments)) {
+            LOG.info(
+                "No node changes detected, but assignments are unbalanced. Performing rebalance...");
+            rebalanceExistingAssignments(aliveNodes, allBuckets, newAssignments);
+          }
           // Remove assignments for nodes that are no longer alive
           removeStaleAssignments(aliveNodes, currentAssignments);
           persistAssignments(newAssignments);
@@ -172,6 +183,27 @@ public class AmsAssignService {
       // next interval
       LOG.error("Error during bucket assignment", e);
     }
+  }
+
+  /**
+   * Finds buckets that are currently assigned to no node at all. Buckets held by a node that is not
+   * alive but still within its offline timeout are assigned, and therefore not reported.
+   *
+   * @param currentAssignments Current assignments of all nodes known to the store
+   * @return the bucket IDs that no node holds, in ascending order
+   */
+  private List<String> findUnassignedBuckets(Map<AmsServerInfo, List<String>> currentAssignments) {
+    Set<String> assignedBuckets = new HashSet<>();
+    for (List<String> buckets : currentAssignments.values()) {
+      assignedBuckets.addAll(buckets);
+    }
+    List<String> unassignedBuckets = new ArrayList<>();
+    for (String bucketId : generateBucketIds()) {
+      if (!assignedBuckets.contains(bucketId)) {
+        unassignedBuckets.add(bucketId);
+      }
+    }
+    return unassignedBuckets;
   }
 
   /**
@@ -515,8 +547,9 @@ public class AmsAssignService {
         long lastUpdateTime = assignStore.getLastUpdateTime(node);
         boolean shouldMarkOffline;
         if (lastUpdateTime <= 0) {
-          // Missing timestamp means the node's saveAssignments never completed its
-          // updateLastUpdateTime call (e.g. leader crashed between the two ZK writes)
+          // A missing timestamp means the node unregistered itself on shutdown (removeNode
+          // resets it to hand over its buckets), or its saveAssignments never completed the
+          // updateLastUpdateTime call (e.g. leader crashed between the two ZK writes),
           // or the store data was corrupted.  Since the node is already absent from
           // the alive list, treat it as offline immediately to avoid stranded buckets.
           shouldMarkOffline = true;

@@ -21,10 +21,8 @@ package org.apache.amoro.server.ha;
 import org.apache.amoro.client.AmsServerInfo;
 import org.apache.amoro.config.Configurations;
 import org.apache.amoro.server.AmoroManagementConf;
-import org.apache.amoro.server.persistence.BucketAssignmentMeta;
 import org.apache.amoro.server.persistence.HaLeaseMeta;
 import org.apache.amoro.server.persistence.PersistentBase;
-import org.apache.amoro.server.persistence.mapper.BucketAssignMapper;
 import org.apache.amoro.server.persistence.mapper.HaLeaseMapper;
 import org.apache.amoro.utils.JacksonUtil;
 import org.slf4j.Logger;
@@ -60,7 +58,6 @@ public class DataBaseHighAvailabilityContainer extends PersistentBase
   private static final String TABLE_SERVICE = "TABLE_SERVICE";
   private static final String OPTIMIZING_SERVICE = "OPTIMIZING_SERVICE";
 
-  private final Configurations serviceConfig;
   private final ScheduledExecutorService executor;
   private final AtomicBoolean isLeader = new AtomicBoolean(false);
   /** Prevent re-gaining leadership once the lease is lost. */
@@ -84,7 +81,6 @@ public class DataBaseHighAvailabilityContainer extends PersistentBase
   private volatile Integer leaseVersion = null;
 
   public DataBaseHighAvailabilityContainer(Configurations serviceConfig) {
-    this.serviceConfig = serviceConfig;
     this.clusterName = serviceConfig.getString(AmoroManagementConf.HA_CLUSTER_NAME);
 
     // Read heartbeat interval and lease TTL from common settings (Duration), expressed in seconds
@@ -137,43 +133,6 @@ public class DataBaseHighAvailabilityContainer extends PersistentBase
     LOG.info("Became the follower of AMS (Database lease)");
   }
 
-  /** Returns nodeKey used as the bucket_assignments row identifier: host:optimizingPort. */
-  private String getNodeKey() {
-    return optimizingServiceServerInfo.getHost()
-        + ":"
-        + optimizingServiceServerInfo.getThriftBindPort();
-  }
-
-  /**
-   * Upsert this node's heartbeat row into bucket_assignments. Only updates node_heartbeat_ts (and
-   * server_info_json on first insert); never touches assignments_json so the leader's assignments
-   * are preserved.
-   */
-  private void upsertNodeHeartbeat() {
-    long now = System.currentTimeMillis();
-    String nodeKey = getNodeKey();
-    String serverInfoJson = JacksonUtil.toJSONString(optimizingServiceServerInfo);
-    try {
-      int updated =
-          updateAs(
-                  BucketAssignMapper.class,
-                  mapper -> mapper.updateNodeHeartbeat(clusterName, nodeKey, now))
-              .intValue();
-      if (updated == 0) {
-        // First registration: insert a new row with empty assignments
-        doAsIgnoreError(
-            BucketAssignMapper.class,
-            mapper ->
-                mapper.insert(
-                    new BucketAssignmentMeta(
-                        clusterName, nodeKey, serverInfoJson, null, now, now)));
-      }
-    } catch (Exception e) {
-      LOG.error("Failed to upsert node heartbeat for nodeKey={}", nodeKey, e);
-      throw new RuntimeException("Failed to register node in bucket_assignments", e);
-    }
-  }
-
   @Override
   public boolean hasLeadership() {
     return isLeader.get();
@@ -189,7 +148,7 @@ public class DataBaseHighAvailabilityContainer extends PersistentBase
     return optimizingServiceServerInfo;
   }
 
-  /** Closes the heartbeat executor safely and removes this node's registration row. */
+  /** Closes the heartbeat executor safely. */
   @Override
   public void close() {
     try {
@@ -198,19 +157,6 @@ public class DataBaseHighAvailabilityContainer extends PersistentBase
       }
     } catch (Exception e) {
       LOG.error("Close Database HighAvailabilityContainer failed", e);
-    }
-    // Remove this node from bucket_assignments so the leader immediately stops seeing it
-    // as alive without waiting for the heartbeat TTL to expire.
-    boolean isMasterSlaveMode =
-        serviceConfig.getBoolean(AmoroManagementConf.HA_USE_MASTER_SLAVE_MODE);
-    if (isMasterSlaveMode) {
-      try {
-        String nodeKey = getNodeKey();
-        doAs(BucketAssignMapper.class, mapper -> mapper.deleteByNode(clusterName, nodeKey));
-        LOG.info("Unregistered AMS node from bucket_assignments: nodeKey={}", nodeKey);
-      } catch (Exception e) {
-        LOG.warn("Failed to unregister node from bucket_assignments on close", e);
-      }
     }
   }
 
@@ -224,14 +170,6 @@ public class DataBaseHighAvailabilityContainer extends PersistentBase
         if (leadershipRevoked.get()) {
           // Lease already revoked; skip any subsequent leadership path
           return;
-        }
-
-        // Each node independently refreshes its own heartbeat in bucket_assignments so that
-        // getAliveNodes() can correctly detect liveness without relying on ha_lease.
-        try {
-          upsertNodeHeartbeat();
-        } catch (Exception e) {
-          LOG.warn("Failed to refresh node heartbeat in bucket_assignments", e);
         }
 
         if (!isLeader.get()) {

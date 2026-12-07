@@ -380,7 +380,8 @@ public class DefaultTableService extends PersistentBase implements TableService 
     }
     try {
       // Must use optimizingServiceServerInfo because AmsAssignService stores bucket assignments
-      // keyed by host:optimizingPort (from haContainer.getAliveNodes()), not host:tableServicePort.
+      // keyed by host:optimizingPort (the node key used in bucketAssignStore), not
+      // host:tableServicePort.
       AmsServerInfo currentServerInfo = haContainer.getOptimizingServiceServerInfo();
       if (currentServerInfo == null) {
         LOG.warn("Cannot get current server info, skip updating assigned bucketIds");

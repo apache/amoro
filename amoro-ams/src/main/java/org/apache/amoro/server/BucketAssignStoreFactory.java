@@ -18,6 +18,7 @@
 
 package org.apache.amoro.server;
 
+import org.apache.amoro.client.AmsServerInfo;
 import org.apache.amoro.config.Configurations;
 import org.apache.amoro.shade.zookeeper3.org.apache.curator.framework.CuratorFramework;
 import org.apache.amoro.shade.zookeeper3.org.apache.curator.framework.CuratorFrameworkFactory;
@@ -30,7 +31,15 @@ import org.slf4j.LoggerFactory;
  *
  * <p>Supports different storage backends (ZK, database) according to HA type. This factory is
  * independent of {@link org.apache.amoro.server.ha.HighAvailabilityContainer} — bucket assignment
- * storage and leader election are separate concerns.
+ * storage and leader election are separate concerns. They still share the {@code ha.*}
+ * configuration: the store of a cluster must see the nodes of that cluster, so the leader elected
+ * by the HA container can assign buckets to them.
+ *
+ * <p>With ZooKeeper, both use their own client and session on the same address, under separate
+ * paths of the same namespace ({@code /leader} for the election, {@code /nodes} and {@code
+ * /bucket-assignments} for this store). ZooKeeper authentication is only set up by the HA
+ * container, through process-wide system properties, so the HA container must be created before
+ * this factory is used in a Kerberized cluster.
  */
 public final class BucketAssignStoreFactory {
   private static final Logger LOG = LoggerFactory.getLogger(BucketAssignStoreFactory.class);
@@ -68,13 +77,33 @@ public final class BucketAssignStoreFactory {
         return new ZkBucketAssignStore(zkClient, clusterName);
 
       case AmoroManagementConf.HA_TYPE_DATABASE:
+        // The node heartbeat reuses the lease settings: the interval says how often a node
+        // refreshes its heartbeat, the TTL how long a node survives without refreshing it.
         long nodeHeartbeatTtlMs = conf.get(AmoroManagementConf.HA_LEASE_TTL).toMillis();
+        long heartbeatIntervalMs = conf.get(AmoroManagementConf.HA_HEARTBEAT_INTERVAL).toMillis();
         LOG.info("Creating DBBucketAssignStore for cluster: {}", clusterName);
-        return new DBBucketAssignStore(clusterName, nodeHeartbeatTtlMs);
+        return new DBBucketAssignStore(clusterName, nodeHeartbeatTtlMs, heartbeatIntervalMs);
 
       default:
         throw new IllegalArgumentException(
             "Unsupported ha.type: " + haType + ", only 'zk' or 'database' are allowed");
     }
+  }
+
+  /**
+   * Builds the server info this AMS node registers itself with. Nodes are identified by the exposed
+   * host and the optimizing Thrift port, so it must be derived from the configuration instead of
+   * being asked from the HA container.
+   *
+   * @param conf service configuration
+   * @return the server info of the current node
+   */
+  public static AmsServerInfo buildSelfServerInfo(Configurations conf) {
+    AmsServerInfo serverInfo = new AmsServerInfo();
+    serverInfo.setHost(conf.getString(AmoroManagementConf.SERVER_EXPOSE_HOST));
+    serverInfo.setThriftBindPort(
+        conf.getInteger(AmoroManagementConf.OPTIMIZING_SERVICE_THRIFT_BIND_PORT));
+    serverInfo.setRestBindPort(conf.getInteger(AmoroManagementConf.HTTP_SERVER_PORT));
+    return serverInfo;
   }
 }

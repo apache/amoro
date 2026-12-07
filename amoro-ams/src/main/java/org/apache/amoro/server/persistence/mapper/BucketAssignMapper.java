@@ -68,6 +68,17 @@ public interface BucketAssignMapper {
       @Param("nodeKey") String nodeKey,
       @Param("nodeHeartbeatTs") Long nodeHeartbeatTs);
 
+  /**
+   * Resets the per-node heartbeat to 0 (the column default, "no heartbeat"), making the node look
+   * departed while its assignments are kept. Must be called only by the owning node when it shuts
+   * down.
+   */
+  @Update(
+      "UPDATE bucket_assignments SET node_heartbeat_ts = 0 "
+          + "WHERE cluster_name = #{clusterName, jdbcType=VARCHAR} AND node_key = #{nodeKey, jdbcType=VARCHAR}")
+  int resetNodeHeartbeat(
+      @Param("clusterName") String clusterName, @Param("nodeKey") String nodeKey);
+
   @Select(
       "SELECT cluster_name, node_key, server_info_json, assignments_json, last_update_time, node_heartbeat_ts "
           + "FROM bucket_assignments WHERE cluster_name = #{clusterName} AND node_key = #{nodeKey}")

@@ -24,6 +24,7 @@ import org.apache.amoro.shade.zookeeper3.org.apache.curator.framework.CuratorFra
 import org.apache.amoro.shade.zookeeper3.org.apache.curator.framework.CuratorFrameworkFactory;
 import org.apache.amoro.shade.zookeeper3.org.apache.curator.retry.ExponentialBackoffRetry;
 import org.apache.amoro.shade.zookeeper3.org.apache.zookeeper.CreateMode;
+import org.apache.amoro.utils.JacksonUtil;
 import org.apache.curator.test.TestingServer;
 import org.junit.After;
 import org.junit.Assert;
@@ -43,6 +44,8 @@ import java.util.List;
  * co-located with assignment storage.
  */
 public class TestZkBucketAssignStoreWithRealZk {
+
+  private static final String NODES_PATH = AmsHAProperties.getNodesPath("test-cluster");
 
   private TestingServer zkServer;
   private CuratorFramework zkClient;
@@ -90,23 +93,25 @@ public class TestZkBucketAssignStoreWithRealZk {
     List<String> bucketIds = Arrays.asList("1", "2", "3");
     assignStore.saveAssignments(node1, bucketIds);
 
-    Assert.assertEquals(bucketIds, assignStore.getAssignments(node1));
-    Assert.assertTrue(assignStore.getLastUpdateTime(node1) > 0);
-
     List<AmsServerInfo> aliveNodes = assignStore.getAliveNodes();
     Assert.assertEquals(1, aliveNodes.size());
     Assert.assertEquals(node1.getHost(), aliveNodes.get(0).getHost());
     Assert.assertEquals(node1.getThriftBindPort(), aliveNodes.get(0).getThriftBindPort());
 
-    // Registration must be ephemeral in the nodes path, not under bucket-assignments
-    String nodesPath = AmsHAProperties.getNodesPath("test-cluster");
-    Assert.assertNotNull(
-        "Registration node should exist under /nodes",
-        zkClient.checkExists().forPath(nodesPath + "/127.0.0.1:1260"));
+    // Registration must be a single ephemeral node in the nodes path, not under
+    // bucket-assignments
+    List<String> registrations = zkClient.getChildren().forPath(NODES_PATH);
+    Assert.assertEquals(1, registrations.size());
+    Assert.assertTrue(
+        "Registration should use the sequential node- prefix: " + registrations,
+        registrations.get(0).startsWith("node-"));
     Assert.assertNotEquals(
         "Registration node should be ephemeral",
         0,
-        zkClient.checkExists().forPath(nodesPath + "/127.0.0.1:1260").getEphemeralOwner());
+        zkClient
+            .checkExists()
+            .forPath(NODES_PATH + "/" + registrations.get(0))
+            .getEphemeralOwner());
   }
 
   /** Registration and assignments live in separate ZK paths. */
@@ -115,40 +120,47 @@ public class TestZkBucketAssignStoreWithRealZk {
     assignStore.registerNode(node1);
     assignStore.saveAssignments(node1, Arrays.asList("1", "2"));
 
-    String nodesPath = AmsHAProperties.getNodesPath("test-cluster");
     String assignmentsPath = AmsHAProperties.getBucketAssignmentsPath("test-cluster");
+    String nodeKey = node1.getHost() + ":" + node1.getThriftBindPort();
 
-    // /nodes/{nodeKey} exists (ephemeral registration)
-    Assert.assertNotNull(zkClient.checkExists().forPath(nodesPath + "/127.0.0.1:1260"));
+    // /nodes has one registration (ephemeral)
+    Assert.assertEquals(1, zkClient.getChildren().forPath(NODES_PATH).size());
     // /bucket-assignments/{nodeKey}/assignments exists (persistent assignment)
+    Assert.assertNotNull(zkClient.checkExists().forPath(assignmentsPath + "/" + nodeKey));
     Assert.assertNotNull(
-        zkClient.checkExists().forPath(assignmentsPath + "/127.0.0.1:1260/assignments"));
+        zkClient.checkExists().forPath(assignmentsPath + "/" + nodeKey + "/assignments"));
     Assert.assertNotNull(
-        zkClient.checkExists().forPath(assignmentsPath + "/127.0.0.1:1260/last-update-time"));
+        zkClient.checkExists().forPath(assignmentsPath + "/" + nodeKey + "/last-update-time"));
     // No ephemeral node under bucket-assignments/{nodeKey}: data lives in persistent children
     List<String> assignmentChildren =
-        zkClient.getChildren().forPath(assignmentsPath + "/127.0.0.1:1260");
+        zkClient.getChildren().forPath(assignmentsPath + "/" + nodeKey);
     Assert.assertTrue(
         "Assignment subtree should only contain persistent children",
         assignmentChildren.contains("assignments")
             && assignmentChildren.contains("last-update-time"));
   }
 
-  /** removeNode clears both the registration and the assignments. */
+  /**
+   * Unregistering only drops the membership. The assignments stay so that AmsAssignService can see
+   * which buckets the node held and redistribute them.
+   */
   @Test
-  public void testRemoveNodeClearsRegistrationAndAssignments() throws Exception {
+  public void testRemoveNodeKeepsAssignments() throws Exception {
     assignStore.registerNode(node1);
     assignStore.saveAssignments(node1, Arrays.asList("1", "2"));
+    Assert.assertTrue(assignStore.getLastUpdateTime(node1) > 0);
 
     assignStore.removeNode(node1);
 
     Assert.assertEquals(0, assignStore.getAliveNodes().size());
-    Assert.assertTrue(assignStore.getAssignments(node1).isEmpty());
+    Assert.assertEquals(Arrays.asList("1", "2"), assignStore.getAssignments(node1));
+    // Reset so that the assigner hands the buckets over without waiting for the offline timeout
+    Assert.assertEquals(0, assignStore.getLastUpdateTime(node1));
 
-    String nodesPath = AmsHAProperties.getNodesPath("test-cluster");
     String assignmentsPath = AmsHAProperties.getBucketAssignmentsPath("test-cluster");
-    Assert.assertNull(zkClient.checkExists().forPath(nodesPath + "/127.0.0.1:1260"));
-    Assert.assertNull(zkClient.checkExists().forPath(assignmentsPath + "/127.0.0.1:1260"));
+    String nodeKey = node1.getHost() + ":" + node1.getThriftBindPort();
+    Assert.assertTrue(zkClient.getChildren().forPath(NODES_PATH).isEmpty());
+    Assert.assertNotNull(zkClient.checkExists().forPath(assignmentsPath + "/" + nodeKey));
   }
 
   /** Assignment path nodes are persistent, so they survive client restart. */
@@ -199,6 +211,40 @@ public class TestZkBucketAssignStoreWithRealZk {
   }
 
   /**
+   * Rolling-upgrade regression: nodes running the previous version register as ephemeral sequential
+   * nodes whose server info is only in the payload. Membership is read from the payload, so a
+   * leader on this version must discover them, and never report a registration whose payload cannot
+   * be parsed.
+   */
+  @Test
+  public void testPreviousVersionRegistrationIsDiscovered() throws Exception {
+    // Written exactly as the previous ZkHighAvailabilityContainer registers a node
+    AmsServerInfo oldNode = new AmsServerInfo();
+    oldNode.setHost("127.0.0.2");
+    oldNode.setThriftBindPort(1261);
+    oldNode.setRestBindPort(1631);
+    zkClient
+        .create()
+        .creatingParentsIfNeeded()
+        .withMode(CreateMode.EPHEMERAL_SEQUENTIAL)
+        .forPath(
+            NODES_PATH + "/node-",
+            JacksonUtil.toJSONString(oldNode).getBytes(StandardCharsets.UTF_8));
+    // A registration without any server info must be skipped
+    zkClient
+        .create()
+        .creatingParentsIfNeeded()
+        .withMode(CreateMode.PERSISTENT)
+        .forPath(NODES_PATH + "/not-a-registration", new byte[0]);
+    assignStore.registerNode(node1);
+
+    List<AmsServerInfo> aliveNodes = assignStore.getAliveNodes();
+    Assert.assertEquals(2, aliveNodes.size());
+    Assert.assertTrue(aliveNodes.stream().anyMatch(info -> info.getThriftBindPort() == 1261));
+    Assert.assertTrue(aliveNodes.stream().anyMatch(info -> info.getThriftBindPort() == 1260));
+  }
+
+  /**
    * Crash regression: when a node's ZK session dies (node crash), its ephemeral registration
    * disappears and it must be dropped from the alive list so its buckets can be reassigned, even
    * though its persistent assignment data still exists.
@@ -230,9 +276,8 @@ public class TestZkBucketAssignStoreWithRealZk {
     // left behind so the assign service can reclaim and redistribute its buckets.
     crashingClient.close();
 
-    // Wait for the session to expire and the ephemeral node to disappear
-    String node2Path = AmsHAProperties.getNodesPath("test-cluster") + "/127.0.0.2:1261";
-    waitForNodeRemoval(node2Path, 15000);
+    // Wait for the session to end and the ephemeral registration to disappear
+    waitForRegistrationCount(1, 15000);
 
     // node2 is gone from the alive list even though its persistent assignments remain
     List<AmsServerInfo> aliveNodes = assignStore.getAliveNodes();
@@ -247,59 +292,98 @@ public class TestZkBucketAssignStoreWithRealZk {
   }
 
   /**
-   * Fast-restart regression: if a node restarts before its old ephemeral registration expires,
-   * registerNode() takes the NodeExists path. The re-registered node must still be reported alive
-   * afterwards, and after its (new) session dies it must disappear again.
+   * Fast-restart regression: a node restarts while the ephemeral registration of its previous
+   * session is still there. Each session gets its own registration, so nothing collides, the node
+   * is reported exactly once, and it stays alive when the previous session finally ends.
    */
   @Test
-  public void testReRegisterWhileOldEphemeralExists() throws Exception {
+  public void testRestartWhileOldRegistrationExists() throws Exception {
+    // The "previous life" of the node, whose session has not expired yet
     assignStore.registerNode(node1);
-    // Re-register while the first ephemeral is still owned by the same session
-    assignStore.registerNode(node1);
-    Assert.assertEquals(1, assignStore.getAliveNodes().size());
 
-    // Simulate a real restart with a NEW session: drop the stale registration owned by the
-    // old session, then register again from the new session.
-    String node1Path = AmsHAProperties.getNodesPath("test-cluster") + "/127.0.0.1:1260";
-    zkClient.delete().forPath(node1Path);
-    CuratorFramework restartedClient =
-        CuratorFrameworkFactory.newClient(
-            zkServer.getConnectString(), 3000, 3000, new ExponentialBackoffRetry(1000, 3));
+    CuratorFramework restartedClient = newClient();
     restartedClient.start();
-    ZkBucketAssignStore restartedStore = new ZkBucketAssignStore(restartedClient, "test-cluster");
-    restartedStore.registerNode(node1);
-
-    // Old client's session ends. The registration now belongs to the restarted session, so
-    // the node must still be reported alive by any observer.
-    CuratorFramework observerClient =
-        CuratorFrameworkFactory.newClient(
-            zkServer.getConnectString(), 3000, 3000, new ExponentialBackoffRetry(1000, 3));
+    CuratorFramework observerClient = newClient();
     observerClient.start();
-    ZkBucketAssignStore observerStore = new ZkBucketAssignStore(observerClient, "test-cluster");
-    zkClient.close();
-    Assert.assertEquals(
-        "Node must remain alive after fast restart with new session",
-        1,
-        observerStore.getAliveNodes().size());
+    try {
+      ZkBucketAssignStore restartedStore = new ZkBucketAssignStore(restartedClient, "test-cluster");
+      ZkBucketAssignStore observerStore = new ZkBucketAssignStore(observerClient, "test-cluster");
 
-    restartedStore.removeAssignments(node1);
-    restartedClient.close();
-    observerClient.close();
-    // Prevent tearDown from closing zkClient again
-    zkClient = observerClient;
+      restartedStore.registerNode(node1);
+      Assert.assertEquals(
+          "Each session has its own registration",
+          2,
+          observerClient.getChildren().forPath(NODES_PATH).size());
+      Assert.assertEquals(
+          "Registered twice, but still a single node", 1, observerStore.getAliveNodes().size());
+
+      // The previous session ends
+      zkClient.close();
+
+      waitForRegistrationCount(observerClient, 1, 15000);
+      List<AmsServerInfo> aliveNodes = observerStore.getAliveNodes();
+      Assert.assertEquals(
+          "Node must remain alive after fast restart with new session", 1, aliveNodes.size());
+      Assert.assertEquals(node1.getThriftBindPort(), aliveNodes.get(0).getThriftBindPort());
+
+      // The restarted node unregisters itself: only its own registration is removed
+      restartedStore.removeNode(node1);
+      Assert.assertTrue(observerClient.getChildren().forPath(NODES_PATH).isEmpty());
+      Assert.assertEquals(0, observerStore.getAliveNodes().size());
+    } finally {
+      restartedClient.close();
+      observerClient.close();
+    }
   }
 
-  private void waitForNodeRemoval(String path, long timeoutMs) throws InterruptedException {
+  /**
+   * Session-loss regression: a lost ZK session silently removes the ephemeral registration. After
+   * the client reconnects the node must register again, otherwise it would be considered dead for
+   * the rest of its lifetime.
+   */
+  @Test
+  public void testReconnectReRegistersLostRegistration() throws Exception {
+    assignStore.registerNode(node1);
+    // Emulate what a session loss leaves behind: the registration is gone
+    Assert.assertEquals(1, zkClient.getChildren().forPath(NODES_PATH).size());
+    for (String registration : zkClient.getChildren().forPath(NODES_PATH)) {
+      zkClient.delete().forPath(NODES_PATH + "/" + registration);
+    }
+    Assert.assertEquals(0, assignStore.getAliveNodes().size());
+
+    assignStore.reRegisterIfMissing();
+
+    List<AmsServerInfo> aliveNodes = assignStore.getAliveNodes();
+    Assert.assertEquals(1, aliveNodes.size());
+    Assert.assertEquals(node1.getThriftBindPort(), aliveNodes.get(0).getThriftBindPort());
+
+    // An unregistered node must not come back on reconnect
+    assignStore.removeNode(node1);
+    assignStore.reRegisterIfMissing();
+    Assert.assertEquals(0, assignStore.getAliveNodes().size());
+  }
+
+  private CuratorFramework newClient() {
+    return CuratorFrameworkFactory.newClient(
+        zkServer.getConnectString(), 3000, 3000, new ExponentialBackoffRetry(1000, 3));
+  }
+
+  /** Waits until the nodes path holds exactly {@code expected} registrations, then fails. */
+  private void waitForRegistrationCount(CuratorFramework client, int expected, long timeoutMs)
+      throws Exception {
     long deadline = System.currentTimeMillis() + timeoutMs;
+    int last = -1;
     while (System.currentTimeMillis() < deadline) {
-      try {
-        if (zkClient.checkExists().forPath(path) == null) {
-          return;
-        }
-      } catch (Exception e) {
-        // fall through and retry
+      last = client.getChildren().forPath(NODES_PATH).size();
+      if (last == expected) {
+        return;
       }
       Thread.sleep(200);
     }
+    Assert.assertEquals("Unexpected number of registrations under " + NODES_PATH, expected, last);
+  }
+
+  private void waitForRegistrationCount(int expected, long timeoutMs) throws Exception {
+    waitForRegistrationCount(zkClient, expected, timeoutMs);
   }
 }
