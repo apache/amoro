@@ -195,7 +195,7 @@ Spark container support the following properties:
 | export.JAVA_HOME        | false    | N/A           | Java runtime location                                                                                                                                                                                                                                                                |
 | export.HADOOP_CONF_DIR  | false    | N/A           | Direction which holds the configuration files for the hadoop cluster (including hdfs-site.xml, core-site.xml, yarn-site.xml ). If the hadoop cluster has kerberos authentication enabled, you need to prepare an additional krb5.conf and a keytab file for the user to submit tasks |
 | export.JVM_ARGS         | false    | N/A           | You can configure spark to run additional configuration parameters, here is an example of configuring krb5.conf, specify the address of krb5.conf to be used by Spark when committing via `-Djava.security.krb5.conf=/opt/krb5.conf`                                                 |
-| export.HADOOP_USER_NAME | false    | N/A           | The username used to submit tasks to yarn, used for simple authentication                                                                                                                                                                                                            |
+| export.HADOOP_USER_NAME | false    | N/A           | A non-blank value is exported as `HADOOP_USER_NAME` and passed as `--proxy-user`. If omitted, `--proxy-user` defaults to `hadoop`. Set it to `""` to omit `--proxy-user` and unset `HADOOP_USER_NAME` for submission. |
 | export.SPARK_CONF_DIR   | false    | N/A           | The directory where spark_conf.yaml is located                                                                                                                                                                                                                                       |
 | spark-conf.\<key\>      | false    | N/A           | [Spark Configuration Options](https://spark.apache.org/docs/latest/configuration.html) will be passed to cli by `-conf key=value`,                                                                                                                                                   |
 
@@ -211,6 +211,11 @@ The spark optimizer may fail due to class conflicts sometimes, you can try to fi
 * Set `spark-conf.spark.driver.userClassPathFirst` to `true`.
 * Set `spark-conf.spark.executor.userClassPathFirst` to `true`.
 {{< /hint >}}
+
+To submit without impersonation, set `export.HADOOP_USER_NAME: ""` in the Spark
+container properties. Amoro omits `--proxy-user` and unsets `HADOOP_USER_NAME`
+for `spark-submit`, even if AMS inherited it. Hadoop then uses its normal login
+rules. For Kerberos, the submitter still needs valid credentials for the target cluster.
 
 An example for yarn client mode:
 
