@@ -863,6 +863,17 @@ Note that timestamp, timestampz, and long field types use UTC, while others use 
 <li><strong>Quota</strong>: The maximum number of optimizer resources that can be allocated to each table.</li>
 <li><strong>Quota Occupation</strong>: The ratio of the actual optimizer thread execution time used by a table to its quota execution time within the QUOTA_LOOK_BACK_TIME window (one hour).</li>
 </ul>
+<h2 id="browse-current-table-files">Browse current table files</h2>
+<p>Open <strong>Tables</strong> and select an Iceberg table, then go to the <strong>Files</strong> tab. For partitioned tables, the Files tab first shows a partition list with columns <strong>Partition</strong>, <strong>File Count</strong>, <strong>Size</strong>, and <strong>Last Commit Time</strong>.</p>
+<ul>
+<li>Use <strong>Filter partitions</strong> at the top to find partitions by substring. Press <strong>Enter</strong> to apply the filter; click the clear icon to clear it and show the full partition list.</li>
+<li>Click a partition name to open its current files. The file list includes <strong>File</strong>, <strong>File Type</strong>, <strong>Size</strong>, <strong>Commit Time</strong>, <strong>Commit ID</strong>, and <strong>Path</strong>.</li>
+<li>The <strong>All</strong> breadcrumb returns you to the partition list while retaining the partition filter. To see all partitions again, clear the filter with the clear icon.</li>
+<li>Use the pagination controls at the bottom to switch pages or change the number of files per page.</li>
+</ul>
+<p>For unpartitioned Iceberg tables, the partition list and filter are skipped, and the current files list is shown directly without an <strong>All</strong> breadcrumb.</p>
+<p><img src="../images/admin/table_file_partitions.png" alt="Partitions overview for an Iceberg table with two partitions"></p>
+<p><img src="../images/admin/table_partition_files.png" alt="Current files for the alpha partition, showing the second page at 25 files per page"></p>
 </div>
                 
                     
@@ -912,6 +923,7 @@ Note that timestamp, timestampz, and long field types use UTC, while others use 
     <li><a href="#delete-table">Delete table</a></li>
     <li><a href="#explore-table-details">Explore table details</a></li>
     <li><a href="#explore-self-optimizing-status">Explore self-optimizing status</a></li>
+    <li><a href="#browse-current-table-files">Browse current table files</a></li>
   </ul>
 </nav>
     </div>
