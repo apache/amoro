@@ -28,7 +28,7 @@
 
     <groupId>org.apache.amoro</groupId>
     <artifactId>amoro-parent</artifactId>
-    <version>0.9-SNAPSHOT</version>
+    <version>1.0.0-SNAPSHOT</version>
     <packaging>pom</packaging>
 
     <name>Amoro Project Parent</name>
@@ -52,6 +52,7 @@
         <module>amoro-metrics</module>
         <module>amoro-format-iceberg</module>
         <module>amoro-format-mixed</module>
+        <module>amoro-format-hive</module>
         <module>amoro-format-hudi</module>
         <module>amoro-format-paimon</module>
         <module>amoro-format-lance</module>
@@ -213,6 +214,12 @@
             <dependency>
                 <groupId>org.apache.amoro</groupId>
                 <artifactId>amoro-format-iceberg</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.apache.amoro</groupId>
+                <artifactId>amoro-format-hive</artifactId>
                 <version>${project.version}</version>
             </dependency>
 
@@ -1615,6 +1622,9 @@
                     <version>${maven-spotless-plugin.version}</version>
                     <configuration>
                         <java>
+                            <excludes>
+                                <exclude>**/org/apache/amoro/flink/lookup/ByteArrayWrapper.java</exclude>
+                            </excludes>
                             <googleJavaFormat>
                                 <version>1.7</version>
                             </googleJavaFormat>
@@ -1708,6 +1718,8 @@
                             <exclude>**/Chart.lock</exclude>
                             <exclude>dev/deps/**</exclude>
                             <exclude>site/**</exclude>
+                            <!-- Third-party source files retain their original license headers. -->
+                            <exclude>**/org/apache/amoro/flink/lookup/ByteArrayWrapper.java</exclude>
                             <!-- artifacts created during release process -->
                             <exclude>release/**</exclude>
                         </excludes>
