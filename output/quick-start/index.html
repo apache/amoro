@@ -456,7 +456,10 @@
 <p><img src="../images/quickstart/optimizers.png" alt="A local optimizer in the RUNNING state"></p>
 <h2 id="demo-steps">Demo steps</h2>
 <h3 id="initialize-tables">Initialize tables</h3>
-<p>Click on <code>Terminal</code> in the sidebar, you can create the test tables here using SQL. Terminal supports executing Spark SQL statements for now.</p>
+<p>Open <strong>Terminal</strong> in the sidebar. In the <strong>Use</strong> dropdown above the SQL
+editor, select the catalog you created earlier (<code>demo_catalog</code> in this guide).
+If you are using an existing environment, select your target catalog instead.
+Copy the Spark SQL example that matches the table format you chose for that catalog.</p>
 <div class="codetabs">
 <input id="spark-sql" type="radio" name="CreateATable" onclick="selectExampleLanguage('spark-queries', 'spark-sql')">
 <label for="spark-sql">Iceberg Format</label>
@@ -498,7 +501,12 @@
 </span></span></code></pre></div>
 </codeblock>
 </div>
-<p>Click on the <code>RUN</code> button uppon the SQL editor, and wait for the SQL query to finish executing. You can then see the query results under the SQL editor.</p>
+<p>Paste the script into the editor and click <strong>Run</strong> (the play icon).
+With no text selected, <strong>Run</strong> executes the whole script. To run only
+specific statements, select them before clicking <strong>Run</strong>.</p>
+<p>When the script finishes, look for the <code>SELECT * FROM db.user</code> result tab
+below the editor. On the first run, it shows three rows.</p>
+<p><img src="../images/quickstart/terminal-query-result.png" alt="Terminal showing three query results from demo_catalog"></p>
 <h3 id="make-some-changes">Make some changes</h3>
 <p>Execute the following SQL statements one by one in the <code>Terminal</code>:</p>
 <div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-sql" data-lang="sql"><span style="display:flex;"><span><span style="color:#75715e">-- insert a few rows first
