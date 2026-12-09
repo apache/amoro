@@ -234,17 +234,31 @@ DROP TABLE test_db.test_log_store;
 The current terminal is using the Spark engine to execute SQL. For more information about deleting tables, you can refer to  [Spark DDL](../spark-ddl/#drop-table).
 
 ## Explore table details
-The Amoro Tables details page provides multiple tabs to display the status of the table from various dimensions, mainly including:
+
+Open **Tables**, choose a table in the catalog tree on the left, and select
+**Details**.
+
+**Schema** lists the fields, types, required flags, and descriptions. For a
+partitioned table, **Partition Key** shows each partition field, its source
+field, and the transform applied to it. The **Primary Key** section appears
+when the table reports a primary key.
+
+**Base Table Metrics** shows the file count, total size, average file size,
+and last commit time when available. **Change Table Metrics** appears when
+the table reports change metrics. **Properties** lists the table's
+configuration as key-value pairs.
 
 | **Tab Name** | **Description**                                                                                                                                                                                                                                                                          |
 |--------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Details      | Display the table's schema, primary key configuration, partition configuration, properties; as well as the metric information of the files stored in ChangeStore and BaseStore, including the number of files and average file size, as well as the latest submission time of the files. |
+| Details      | Inspect the schema, keys, file metrics, and properties. |
 | Files        | Display all partitions and files of the table.                                                                                                                                                                                                                                           |
 | Snapshots    | Display all snapshots of the table, which can be filtered by branch and tag.                                                                                                                                                                                                             |
 | Optimizing   | Review self-optimizing processes and their tasks for the current table. |
+| Cleanup      | View cleanup runs, such as snapshot expiration and orphan file cleanup. |
+| Profiling    | View profiling runs, such as automatic Iceberg tag creation. |
 | Operations   | Display the current table's DDL historical change records.                                                                                                                                                                                                                               |
 
-![table-details](../images/admin/table_metrics.png)
+![Details tab of a partitioned Iceberg table showing schema, file metrics, and properties](../images/admin/table_metrics.png)
 
 ### Review a table's optimizing history
 
@@ -257,6 +271,17 @@ successful tasks out of the total. **Input** and **Output** show the total size
 and count of the files. Select a **Process ID** to see the tasks for that run.
 
 ![Table Optimizing history with one successful minor process](../images/admin/table_optimizer_history.png)
+
+### Review cleanup and profiling history
+
+Open **Tables**, select a table, and choose **Cleanup** or **Profiling**.
+Use **Type** and **Status** to filter the history. Both tabs show each run's
+process ID, start time, type, status, duration, and finish time. Expand a row
+to see the summary when the process provides one.
+
+![Cleanup history showing an example snapshot expiration run](../images/admin/table_cleanup_history.png)
+
+![Profiling history showing an example automatic Iceberg tag creation run](../images/admin/table_profiling_history.png)
 
 ## Explore self-optimizing status
 
@@ -282,3 +307,18 @@ details page.
 - **File Size**: The total size of files involved in the current self-optimizing.
 - **Quota**: The maximum number of optimizer resources that can be allocated to each table.
 - **Quota Occupation**: The ratio of the actual optimizer thread execution time used by a table to its quota execution time within the QUOTA_LOOK_BACK_TIME window (one hour). 
+
+## Browse current table files
+
+Open **Tables** and select an Iceberg table, then go to the **Files** tab. For partitioned tables, the Files tab first shows a partition list with columns **Partition**, **File Count**, **Size**, and **Last Commit Time**.
+
+- Use **Filter partitions** at the top to find partitions by substring. Press **Enter** to apply the filter; click the clear icon to clear it and show the full partition list.
+- Click a partition name to open its current files. The file list includes **File**, **File Type**, **Size**, **Commit Time**, **Commit ID**, and **Path**.
+- The **All** breadcrumb returns you to the partition list while retaining the partition filter. To see all partitions again, clear the filter with the clear icon.
+- Use the pagination controls at the bottom to switch pages or change the number of files per page.
+
+For unpartitioned Iceberg tables, the partition list and filter are skipped, and the current files list is shown directly without an **All** breadcrumb.
+
+![Partitions overview for an Iceberg table with two partitions](../images/admin/table_file_partitions.png)
+
+![Current files for the alpha partition, showing the second page at 25 files per page](../images/admin/table_partition_files.png)
