@@ -402,34 +402,58 @@
 <div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-shell" data-lang="shell"><span style="display:flex;"><span>docker-compose up
 </span></span></code></pre></div><h2 id="prepare-steps">Prepare steps</h2>
 <h3 id="create-optimizer-group">Create optimizer group</h3>
-<p>Open <a href="http://localhost:1630">http://localhost:1630</a> in a browser, enter <code>admin/admin</code> to log in to the dashboard.</p>
-<p>Click on <code>Optimizing</code> in the sidebar, choose <code>Optimizer Groups</code> and click <code>Add Group</code> button to create a new group befre creating catalog:</p>
-<p><img src="../images/quickstart/create-group.png" alt="Create group"></p>
+<p>Open <a href="http://localhost:1630">http://localhost:1630</a> and sign in with the demo username and password (<code>admin</code> / <code>admin</code>).</p>
+<ol>
+<li>In the sidebar, open <strong>Optimizing</strong>, select <strong>Optimizer Groups</strong>, and click <strong>Add Group</strong>.</li>
+<li>Set <strong>Name</strong> to <code>local</code> and <strong>Container</strong> to <code>localContainer</code>.</li>
+<li>In <strong>Properties</strong>, click <strong>+</strong> and add the key <code>memory</code> with the value <code>1024</code>. This allocates 1024 MiB of JVM heap per optimizer thread. Click <strong>OK</strong>.</li>
+</ol>
+<p><img src="../images/quickstart/create-group.png" alt="Create the local optimizer group with its memory property"></p>
 <h3 id="create-catalog">Create catalog</h3>
-<p>Click on <code>Catalogs</code> in the sidebar, click on the <code>+</code> button under Catalog List to create a test catalog, and name it to <code>demo_catalog</code>:</p>
+<p>Open <strong>Catalogs</strong> in the sidebar and click <strong>+</strong> under <strong>Catalog List</strong>. Set <strong>Name</strong> to <code>demo_catalog</code>, <strong>Metastore</strong> to <strong>Internal</strong>, and <strong>Optimizer Group</strong> to <code>local</code>. Pick one table format below.</p>
 <div class="codetabs">
 <input id="spark-sql" type="radio" name="CreateCatalog" onclick="selectExampleLanguage('spark-queries', 'spark-sql')">
 <label for="spark-sql">Iceberg Format</label>
 <input id="spark-shell" type="radio" name="CreateCatalog" onclick="selectExampleLanguage('spark-queries', 'spark-shell')">
 <label for="spark-shell">Mixed-Iceberg Format</label>
 <codeblock class="spark-sql">
-      <p>To use the Iceberg Format, select <code>Type</code> as <code>Internal Catalog</code>, and choose <code>Iceberg</code> as <code>Table Format</code>.
+      <p>For the Iceberg example, select <strong>Iceberg</strong> under <strong>Table Format</strong>.
 <img src="../images/quickstart/create-iceberg-catalog.png" alt="Create iceberg catalog"></p>
 </codeblock>
 <codeblock class="spark-shell">
-      <p>To use the Mixed-Iceberg Format, select <code>Type</code> as <code>Internal Catalog</code>, and choose <code>Mixed-Iceberg</code> as <code>Table Format</code>.
+      <p>For the Mixed-Iceberg example, select <strong>Mixed Iceberg</strong> under <strong>Table Format</strong>.
 <img src="../images/quickstart/create-mixed-catalog.png" alt="Create mixed catalog"></p>
 </codeblock>
 </div>
+<p>For either format, configure the MinIO warehouse from the Compose file:</p>
+<table>
+	<thead>
+			<tr>
+					<th>Section</th>
+					<th>Settings</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td><strong>Storage</strong></td>
+					<td>Select <strong>S3</strong>. Set <strong>Endpoint</strong> to <code>http://minio:9000</code> and <strong>Region</strong> to <code>us-east-1</code>.</td>
+			</tr>
+			<tr>
+					<td><strong>Authentication</strong></td>
+					<td>Select <strong>AK/SK</strong>. Enter the demo access and secret keys from <code>MINIO_ROOT_USER</code> and <code>MINIO_ROOT_PASSWORD</code> in the Compose file.</td>
+			</tr>
+			<tr>
+					<td><strong>Properties</strong></td>
+					<td>Set <code>warehouse</code> to <code>s3://warehouse/</code>.</td>
+			</tr>
+	</tbody>
+</table>
+<p>Click <strong>Save</strong>.</p>
 <h3 id="start-optimizers">Start optimizers</h3>
-<p>Click on <code>Optimizing</code> in the sidebar, select the <code>Optimizers</code> tab, and click the <code>Create Optimizer</code> button.</p>
-<p><img src="../images/quickstart/create-optimizer.png" alt="Scale out optimizer"></p>
-<p>Choose the <code>local</code> resource group and set the concurrency of the optimizer to 1 and click <code>OK</code>.</p>
-<p>You may need to wait a few seconds and try refreshing the page, you will find the newly launched optimizer here.</p>
-<p><img src="../images/quickstart/optimizers.png" alt="Optimizers"></p>
-<div class="info">
-    You may need to wait for up to 30 seconds for the optimizer to register with AMS.
-</div>
+<p>Open <strong>Optimizing</strong> in the sidebar, select <strong>Optimizers</strong>, and click <strong>Create Optimizer</strong>.</p>
+<p><img src="../images/quickstart/create-optimizer.png" alt="Create a local optimizer with parallelism 1"></p>
+<p>Set <strong>Resource Group</strong> to <code>local</code> and <strong>Parallelism</strong> to <code>1</code>, then click <strong>OK</strong>. Wait for the optimizer to register and refresh the <strong>Optimizers</strong> tab if the new row has not appeared yet.</p>
+<p><img src="../images/quickstart/optimizers.png" alt="A local optimizer in the RUNNING state"></p>
 <h2 id="demo-steps">Demo steps</h2>
 <h3 id="initialize-tables">Initialize tables</h3>
 <p>Click on <code>Terminal</code> in the sidebar, you can create the test tables here using SQL. Terminal supports executing Spark SQL statements for now.</p>
