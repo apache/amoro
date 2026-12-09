@@ -812,7 +812,7 @@ modified through <a href="../using-tables/#modify-table">Alter Table</a> operati
 			<tr>
 					<td>self-optimizing.rewrite.use-parquet-row-group-merge.enabled</td>
 					<td>false</td>
-					<td>Whether to enable parquet row-group merge for eligible Iceberg V2 table rewrites of Parquet files without delete files, bloom filters, sort order, schema incompatibilities, or spec mismatches; otherwise falls back to row-based rewrite.</td>
+					<td>Whether to enable parquet row-group merge for eligible Iceberg V2 table rewrites with unencrypted input and output files, without delete files, sort order, schema incompatibilities, or spec mismatches. Copy failures fall back to row-based rewrite.</td>
 			</tr>
 			<tr>
 					<td>self-optimizing.rewrite.use-parquet-row-group-merge.min-avg-row-group-size-bytes</td>
