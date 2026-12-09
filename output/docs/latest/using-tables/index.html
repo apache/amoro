@@ -809,7 +809,16 @@ Note that timestamp, timestampz, and long field types use UTC, while others use 
 <div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-sql" data-lang="sql"><span style="display:flex;"><span><span style="color:#66d9ef">DROP</span> <span style="color:#66d9ef">TABLE</span> test_db.test_log_store;
 </span></span></code></pre></div><p>The current terminal is using the Spark engine to execute SQL. For more information about deleting tables, you can refer to  <a href="../spark-ddl/#drop-table">Spark DDL</a>.</p>
 <h2 id="explore-table-details">Explore table details</h2>
-<p>The Amoro Tables details page provides multiple tabs to display the status of the table from various dimensions, mainly including:</p>
+<p>Open <strong>Tables</strong>, choose a table in the catalog tree on the left, and select
+<strong>Details</strong>.</p>
+<p><strong>Schema</strong> lists the fields, types, required flags, and descriptions. For a
+partitioned table, <strong>Partition Key</strong> shows each partition field, its source
+field, and the transform applied to it. The <strong>Primary Key</strong> section appears
+when the table reports a primary key.</p>
+<p><strong>Base Table Metrics</strong> shows the file count, total size, average file size,
+and last commit time when available. <strong>Change Table Metrics</strong> appears when
+the table reports change metrics. <strong>Properties</strong> lists the table&rsquo;s
+configuration as key-value pairs.</p>
 <table>
 	<thead>
 			<tr>
@@ -820,7 +829,7 @@ Note that timestamp, timestampz, and long field types use UTC, while others use 
 	<tbody>
 			<tr>
 					<td>Details</td>
-					<td>Display the table&rsquo;s schema, primary key configuration, partition configuration, properties; as well as the metric information of the files stored in ChangeStore and BaseStore, including the number of files and average file size, as well as the latest submission time of the files.</td>
+					<td>Inspect the schema, keys, file metrics, and properties.</td>
 			</tr>
 			<tr>
 					<td>Files</td>
@@ -848,7 +857,7 @@ Note that timestamp, timestampz, and long field types use UTC, while others use 
 			</tr>
 	</tbody>
 </table>
-<p><img src="../images/admin/table_metrics.png" alt="table-details"></p>
+<p><img src="../images/admin/table_metrics.png" alt="Details tab of a partitioned Iceberg table showing schema, file metrics, and properties"></p>
 <p><img src="../images/admin/table_optimizer_history.png" alt="table-optimize-history"></p>
 <h3 id="review-cleanup-and-profiling-history">Review cleanup and profiling history</h3>
 <p>Open <strong>Tables</strong>, select a table, and choose <strong>Cleanup</strong> or <strong>Profiling</strong>.
