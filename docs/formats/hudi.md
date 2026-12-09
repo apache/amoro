@@ -32,29 +32,15 @@ Amoro can register existing [Apache Hudi](https://hudi.apache.org/) tables and d
 
 Use an AMS build that includes the Hudi format module. For source builds, enable `support-hudi-format` or `support-all-formats`. Check that the selected distribution includes the module.
 
-The examples below connect existing tables or datasets. Replace example paths and service addresses with resources reachable by AMS, and configure storage access through [Managing Catalogs](../managing-catalogs/).
+Use a Hive metastore and Hadoop storage that AMS can reach. See [Managing Catalogs](../managing-catalogs/) for storage configuration.
 
 ## Registering Hudi Catalogs
 
-To browse existing Hudi tables, select `filesystem` or `hive` as the metastore type, then set `table-formats=HUDI` in Catalog Properties. Selecting the metastore and setting Catalog Properties are separate steps; an omitted `table-formats` selects a different default format.
+In the console or REST API, select `hive` as the metastore type and set `table-formats=HUDI` in Catalog Properties. Filesystem metastore registration, including the legacy `hadoop` metastore type, is unsupported for Hudi.
 
-### Filesystem Metastore
+Upload `hive-site.xml` with `hive.metastore.uris` in the Hadoop configuration, along with `core-site.xml` and `hdfs-site.xml` as needed for storage. Hudi reads the metastore URI from `hive-site.xml`.
 
-Select `filesystem` as the metastore type (legacy `hadoop` is normalized to `filesystem`). The catalog requires `warehouse` pointing to the Hudi root.
-Layout: `warehouse/database/table/.hoodie`. Local storage paths must be reachable by the AMS process.
-
-Catalog Properties:
-
-```json
-{
-  "table-formats": "HUDI",
-  "warehouse": "/path/to/hudi/warehouse"
-}
-```
-
-### Hive Metastore
-
-Hudi Hive catalogs use Hadoop configuration plus an uploaded `hive-site.xml` containing `hive.metastore.uris` (a raw catalog property `hive.metastore.uris` is not read by the Hudi Hive implementation). Upload `hive-site.xml`, plus `core-site.xml` and `hdfs-site.xml` as needed for storage, through [Managing Catalogs](../managing-catalogs/). A minimal `hive-site.xml`:
+A minimal `hive-site.xml`:
 
 ```xml
 <configuration>
@@ -84,15 +70,3 @@ After registering the catalog, AMS lists existing Hudi tables. The following met
 - Native compaction and clustering metadata (display only; AMS does not schedule these)
 
 Not available: DDL history, tags, consumer information, and AMS-managed optimizing processes.
-
-## Example Filesystem Layout
-
-An existing Hudi dataset can be laid out like:
-
-```
-/path/to/hudi/warehouse/
-└── mydb/
-    └── mytable/
-        └── .hoodie/
-            └── hoodie.properties
-```

@@ -47,14 +47,18 @@ Currently, Amoro supports the following table formats:
 - **[Paimon format](../paimon-format/):** Amoro supports displaying metadata information in the Paimon format, including Schema, Options, Files, Snapshots, DDLs, and Compaction information. Native Paimon compaction metadata is displayed; AMS does not schedule that work.
 - **[Hudi format](../hudi-format/):** Amoro supports displaying metadata information for existing Hudi tables, including Schema, Files, Timeline, and native compaction/clustering metadata. Native Hudi compaction/clustering metadata is displayed; AMS does not schedule that work.
 - **[Lance format](../lance-format/):** Amoro supports displaying metadata information for existing Lance datasets, including Schema, Files, Dataset Versions, Tags, and Branches.
+- **Hive format:** Register existing Hive tables through an external Hive Metastore catalog and browse table metadata. See [Managing Catalogs](../managing-catalogs/) for catalog setup.
 
-| Format | Metadata Browsing | AMS Self-Optimizing | Built-in AMS Maintenance |
+The table details page groups process history into **Optimizing**, **Cleanup**, and **Profiling** tabs. AMS actions depend on the server and table settings.
+
+| Format | Optimizing | Cleanup | Profiling |
 |---|---|---|---|
-| Iceberg | Table, snapshot and file metadata | V1/V2 only, when configured | V1/V2 only, when configured |
-| Mixed-Iceberg | Table, snapshot and file metadata | Yes, when configured | Format-specific actions, when enabled |
-| Mixed-Hive | Table, snapshot and file metadata | Yes, when configured | Format-specific actions, when enabled |
-| Paimon | Schema, Options, Files, Snapshots, DDLs, Compaction Info | No (native compaction displayed only) | No |
-| Hudi | Schema, Files, Timeline, Native Compaction/Clustering Metadata | No (native compaction/clustering displayed only) | No |
-| Lance | Schema, Files, Dataset Versions, Tags, Branches | No | No |
+| Iceberg (V1/V2) | AMS self-optimizing | Expire Snapshots, Clean Orphan Files, Clean Dangling Delete Files, Expire Data | Auto Create Tags |
+| Mixed-Iceberg | AMS self-optimizing | Expire Snapshots, Clean Orphan Files, Clean Dangling Delete Files, Expire Data | No |
+| Mixed-Hive | AMS self-optimizing | Expire Snapshots, Clean Orphan Files, Clean Dangling Delete Files, Expire Data | No |
+| Paimon | Native compaction, display only | No | No |
+| Hudi | Native compaction and clustering, display only | No | No |
+| Lance | No | No | No |
+| Hive | No | No | No |
 
-Built-in maintenance means the AMS actions available for that format and enabled by server and table settings; individual actions differ between formats. Displaying native Paimon or Hudi compaction information does not make AMS schedule those jobs.
+Mixed-Hive can also synchronize Hive metadata when enabled. Paimon compaction and Hudi compaction and clustering run outside AMS.
