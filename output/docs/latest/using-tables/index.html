@@ -835,6 +835,14 @@ Note that timestamp, timestampz, and long field types use UTC, while others use 
 					<td>Display all the self-optimizing processes of the table, each record shows the number and average size of files before and after Optimize, as well as the execution time of each process.</td>
 			</tr>
 			<tr>
+					<td>Cleanup</td>
+					<td>View cleanup runs, such as snapshot expiration and orphan file cleanup.</td>
+			</tr>
+			<tr>
+					<td>Profiling</td>
+					<td>View profiling runs, such as automatic Iceberg tag creation.</td>
+			</tr>
+			<tr>
 					<td>Operations</td>
 					<td>Display the current table&rsquo;s DDL historical change records.</td>
 			</tr>
@@ -842,6 +850,13 @@ Note that timestamp, timestampz, and long field types use UTC, while others use 
 </table>
 <p><img src="../images/admin/table_metrics.png" alt="table-details"></p>
 <p><img src="../images/admin/table_optimizer_history.png" alt="table-optimize-history"></p>
+<h3 id="review-cleanup-and-profiling-history">Review cleanup and profiling history</h3>
+<p>Open <strong>Tables</strong>, select a table, and choose <strong>Cleanup</strong> or <strong>Profiling</strong>.
+Use <strong>Type</strong> and <strong>Status</strong> to filter the history. Both tabs show each run&rsquo;s
+process ID, start time, type, status, duration, and finish time. Expand a row
+to see the summary when the process provides one.</p>
+<p><img src="../images/admin/table_cleanup_history.png" alt="Cleanup history showing an example snapshot expiration run"></p>
+<p><img src="../images/admin/table_profiling_history.png" alt="Profiling history showing an example automatic Iceberg tag creation run"></p>
 <h2 id="explore-self-optimizing-status">Explore self-optimizing status</h2>
 <p>The Optimizing page displays self-optimizing status of all tables.
 <img src="../images/admin/optimizer_metrics.png" alt="optimizing-metrics"></p>
@@ -921,7 +936,11 @@ Note that timestamp, timestampz, and long field types use UTC, while others use 
       </ul>
     </li>
     <li><a href="#delete-table">Delete table</a></li>
-    <li><a href="#explore-table-details">Explore table details</a></li>
+    <li><a href="#explore-table-details">Explore table details</a>
+      <ul>
+        <li><a href="#review-cleanup-and-profiling-history">Review cleanup and profiling history</a></li>
+      </ul>
+    </li>
     <li><a href="#explore-self-optimizing-status">Explore self-optimizing status</a></li>
     <li><a href="#browse-current-table-files">Browse current table files</a></li>
   </ul>
