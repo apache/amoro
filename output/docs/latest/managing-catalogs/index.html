@@ -781,11 +781,18 @@ metastore.</p>
 <strong>Optimizer Group</strong>. Click <strong>Save</strong> to apply the change. Click <strong>Cancel</strong> to
 discard unsaved changes and return to the saved configuration.</p>
 <h2 id="delete-catalog">Delete catalog</h2>
-<p>When a user needs to delete a Catalog, they can go to the details page of the Catalog and click the Remove button at the bottom of the page to perform the deletion.</p>
-<div class="info">
-    Before deleting an internal catalog, AMS will verify whether there is metadata for tables under that Catalog.
-If there are still tables under that Catalog, AMS will prompt that the deletion failed.
-</div>
+<ol>
+<li>Open <strong>Catalogs</strong> in the AMS dashboard and select a catalog from <strong>Catalog List</strong>.</li>
+<li>Click <strong>Remove</strong> at the bottom of the catalog details.</li>
+<li>When <strong>Remove this catalog?</strong> appears, click <strong>OK</strong>. After a successful removal, the catalog disappears from the list.</li>
+</ol>
+<p>An internal catalog must have no databases or tables before AMS can remove it.</p>
+<ul>
+<li>If the catalog contains a table, the dashboard shows <strong>Can&rsquo;t remove this catalog.</strong></li>
+<li>If the catalog contains only empty databases, the confirmation can still appear. AMS rejects the removal after you confirm. Check the catalog&rsquo;s database list and remove any remaining databases that you no longer need before trying again.</li>
+</ul>
+<p><img src="../images/admin/catalog_remove_blocked.png" alt="The AMS dashboard blocks removal of an internal catalog that contains a table"></p>
+<p>Verified with Amoro 1.0.0-SNAPSHOT (<code>7e9a5ca</code>).</p>
 </div>
                 
                     
