@@ -18,10 +18,11 @@
 
 package org.apache.amoro.utils;
 
-import net.sf.jsqlparser.expression.DateTimeLiteralExpression;
 import net.sf.jsqlparser.expression.DoubleValue;
+import net.sf.jsqlparser.expression.Function;
 import net.sf.jsqlparser.expression.LongValue;
 import net.sf.jsqlparser.expression.NotExpression;
+import net.sf.jsqlparser.expression.Parenthesis;
 import net.sf.jsqlparser.expression.StringValue;
 import net.sf.jsqlparser.expression.operators.conditional.AndExpression;
 import net.sf.jsqlparser.expression.operators.conditional.OrExpression;
@@ -39,6 +40,7 @@ import net.sf.jsqlparser.parser.CCJSqlParserUtil;
 import net.sf.jsqlparser.schema.Column;
 import net.sf.jsqlparser.statement.select.PlainSelect;
 import net.sf.jsqlparser.statement.select.Select;
+import org.apache.amoro.shade.guava32.com.google.common.annotations.VisibleForTesting;
 import org.apache.amoro.table.MixedTable;
 import org.apache.commons.lang.StringUtils;
 import org.apache.iceberg.PartitionField;
@@ -55,6 +57,7 @@ import java.sql.Time;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.time.temporal.ChronoField;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -120,6 +123,15 @@ public class ExpressionUtil {
    */
   public static Expression convertSqlFilterToIcebergExpression(
       String sqlFilter, List<Types.NestedField> tableColumns) {
+    return convertSqlFilterToIcebergExpression(
+        sqlFilter, tableColumns, new DateTimeExpressionEvaluator());
+  }
+
+  @VisibleForTesting
+  static Expression convertSqlFilterToIcebergExpression(
+      String sqlFilter,
+      List<Types.NestedField> tableColumns,
+      DateTimeExpressionEvaluator evaluator) {
     if (StringUtils.isEmpty(StringUtils.trim(sqlFilter))) {
       return Expressions.alwaysTrue();
     }
@@ -127,14 +139,16 @@ public class ExpressionUtil {
     try {
       Select statement = (Select) CCJSqlParserUtil.parse("SELECT * FROM dummy WHERE " + sqlFilter);
       PlainSelect select = statement.getPlainSelect();
-      return convertSparkExpressionToIceberg(select.getWhere(), tableColumns);
+      return convertSparkExpressionToIceberg(select.getWhere(), tableColumns, evaluator);
     } catch (Exception e) {
       throw new IllegalArgumentException("Failed to parse where condition: " + sqlFilter, e);
     }
   }
 
   private static Expression convertSparkExpressionToIceberg(
-      net.sf.jsqlparser.expression.Expression whereExpr, List<Types.NestedField> tableColumns) {
+      net.sf.jsqlparser.expression.Expression whereExpr,
+      List<Types.NestedField> tableColumns,
+      DateTimeExpressionEvaluator evaluator) {
     if (whereExpr instanceof IsNullExpression) {
       IsNullExpression isNull = (IsNullExpression) whereExpr;
       Types.NestedField column = getColumn(isNull.getLeftExpression(), tableColumns);
@@ -144,36 +158,60 @@ public class ExpressionUtil {
     } else if (whereExpr instanceof EqualsTo) {
       EqualsTo eq = (EqualsTo) whereExpr;
       return convertComparisonExpression(
-          eq.getLeftExpression(), eq.getRightExpression(), tableColumns, ComparisonOperator.EQ);
+          eq.getLeftExpression(),
+          eq.getRightExpression(),
+          tableColumns,
+          evaluator,
+          ComparisonOperator.EQ);
     } else if (whereExpr instanceof NotEqualsTo) {
       NotEqualsTo ne = (NotEqualsTo) whereExpr;
       return convertComparisonExpression(
-          ne.getLeftExpression(), ne.getRightExpression(), tableColumns, ComparisonOperator.NE);
+          ne.getLeftExpression(),
+          ne.getRightExpression(),
+          tableColumns,
+          evaluator,
+          ComparisonOperator.NE);
     } else if (whereExpr instanceof GreaterThan) {
       GreaterThan gt = (GreaterThan) whereExpr;
       return convertComparisonExpression(
-          gt.getLeftExpression(), gt.getRightExpression(), tableColumns, ComparisonOperator.GT);
+          gt.getLeftExpression(),
+          gt.getRightExpression(),
+          tableColumns,
+          evaluator,
+          ComparisonOperator.GT);
     } else if (whereExpr instanceof GreaterThanEquals) {
       GreaterThanEquals ge = (GreaterThanEquals) whereExpr;
       return convertComparisonExpression(
-          ge.getLeftExpression(), ge.getRightExpression(), tableColumns, ComparisonOperator.GE);
+          ge.getLeftExpression(),
+          ge.getRightExpression(),
+          tableColumns,
+          evaluator,
+          ComparisonOperator.GE);
     } else if (whereExpr instanceof MinorThan) {
       MinorThan lt = (MinorThan) whereExpr;
       return convertComparisonExpression(
-          lt.getLeftExpression(), lt.getRightExpression(), tableColumns, ComparisonOperator.LT);
+          lt.getLeftExpression(),
+          lt.getRightExpression(),
+          tableColumns,
+          evaluator,
+          ComparisonOperator.LT);
     } else if (whereExpr instanceof MinorThanEquals) {
       MinorThanEquals le = (MinorThanEquals) whereExpr;
       return convertComparisonExpression(
-          le.getLeftExpression(), le.getRightExpression(), tableColumns, ComparisonOperator.LE);
+          le.getLeftExpression(),
+          le.getRightExpression(),
+          tableColumns,
+          evaluator,
+          ComparisonOperator.LE);
     } else if (whereExpr instanceof Between) {
       Between between = (Between) whereExpr;
       Types.NestedField column = getColumn(between.getLeftExpression(), tableColumns);
       Expression betweenExpression =
           Expressions.and(
               Expressions.greaterThanOrEqual(
-                  column.name(), getValue(between.getBetweenExpressionStart(), column)),
+                  column.name(), getValue(between.getBetweenExpressionStart(), column, evaluator)),
               Expressions.lessThanOrEqual(
-                  column.name(), getValue(between.getBetweenExpressionEnd(), column)));
+                  column.name(), getValue(between.getBetweenExpressionEnd(), column, evaluator)));
       return between.isNot() ? Expressions.not(betweenExpression) : betweenExpression;
     } else if (whereExpr instanceof InExpression) {
       InExpression in = (InExpression) whereExpr;
@@ -182,7 +220,7 @@ public class ExpressionUtil {
       List<Object> values = new ArrayList<>();
       if (rightExpr instanceof ExpressionList) {
         for (net.sf.jsqlparser.expression.Expression expr : ((ExpressionList<?>) rightExpr)) {
-          values.add(getValue(expr, column));
+          values.add(getValue(expr, column, evaluator));
         }
       } else {
         throw new UnsupportedOperationException("Subquery IN not supported");
@@ -190,19 +228,23 @@ public class ExpressionUtil {
       return in.isNot()
           ? Expressions.notIn(column.name(), values)
           : Expressions.in(column.name(), values);
+    } else if (whereExpr instanceof Parenthesis) {
+      Parenthesis parenthesis = (Parenthesis) whereExpr;
+      return convertSparkExpressionToIceberg(parenthesis.getExpression(), tableColumns, evaluator);
     } else if (whereExpr instanceof NotExpression) {
       NotExpression not = (NotExpression) whereExpr;
-      return Expressions.not(convertSparkExpressionToIceberg(not.getExpression(), tableColumns));
+      return Expressions.not(
+          convertSparkExpressionToIceberg(not.getExpression(), tableColumns, evaluator));
     } else if (whereExpr instanceof AndExpression) {
       AndExpression and = (AndExpression) whereExpr;
       return Expressions.and(
-          convertSparkExpressionToIceberg(and.getLeftExpression(), tableColumns),
-          convertSparkExpressionToIceberg(and.getRightExpression(), tableColumns));
+          convertSparkExpressionToIceberg(and.getLeftExpression(), tableColumns, evaluator),
+          convertSparkExpressionToIceberg(and.getRightExpression(), tableColumns, evaluator));
     } else if (whereExpr instanceof OrExpression) {
       OrExpression or = (OrExpression) whereExpr;
       return Expressions.or(
-          convertSparkExpressionToIceberg(or.getLeftExpression(), tableColumns),
-          convertSparkExpressionToIceberg(or.getRightExpression(), tableColumns));
+          convertSparkExpressionToIceberg(or.getLeftExpression(), tableColumns, evaluator),
+          convertSparkExpressionToIceberg(or.getRightExpression(), tableColumns, evaluator));
     }
     throw new UnsupportedOperationException("Unsupported expression: " + whereExpr);
   }
@@ -211,13 +253,15 @@ public class ExpressionUtil {
       net.sf.jsqlparser.expression.Expression leftExpr,
       net.sf.jsqlparser.expression.Expression rightExpr,
       List<Types.NestedField> tableColumns,
+      DateTimeExpressionEvaluator evaluator,
       ComparisonOperator operator) {
     if (leftExpr instanceof Column) {
       Types.NestedField column = getColumn(leftExpr, tableColumns);
-      return convertColumnComparison(column, getValue(rightExpr, column), operator);
+      return convertColumnComparison(column, getValue(rightExpr, column, evaluator), operator);
     } else if (rightExpr instanceof Column) {
       Types.NestedField column = getColumn(rightExpr, tableColumns);
-      return convertColumnComparison(column, getValue(leftExpr, column), operator.reverse());
+      return convertColumnComparison(
+          column, getValue(leftExpr, column, evaluator), operator.reverse());
     }
 
     throw new IllegalArgumentException(
@@ -259,20 +303,27 @@ public class ExpressionUtil {
   }
 
   private static Object getValue(
-      net.sf.jsqlparser.expression.Expression expr, Types.NestedField column) {
+      net.sf.jsqlparser.expression.Expression expr,
+      Types.NestedField column,
+      DateTimeExpressionEvaluator evaluator) {
     try {
-      return convertValue(expr, column);
+      return convertValue(expr, column, evaluator);
     } catch (Exception e) {
       throw new IllegalArgumentException("Failed to convert value: " + expr, e);
     }
   }
 
   private static Object convertValue(
-      net.sf.jsqlparser.expression.Expression expr, Types.NestedField column) {
+      net.sf.jsqlparser.expression.Expression expr,
+      Types.NestedField column,
+      DateTimeExpressionEvaluator evaluator) {
     switch (column.type().typeId()) {
       case BOOLEAN:
         return Boolean.valueOf(((Column) expr).getColumnName());
       case STRING:
+        if (expr instanceof Function) {
+          return evaluator.evaluate(expr);
+        }
         return ((StringValue) expr).getValue();
       case INTEGER:
       case LONG:
@@ -281,20 +332,45 @@ public class ExpressionUtil {
       case DOUBLE:
         return ((DoubleValue) expr).getValue();
       case DATE:
-        String dateStr = getDateTimeLiteralStr(expr, "date");
-        if (dateStr != null) {
-          return Date.valueOf(dateStr).toLocalDate().toEpochDay();
+      case TIME:
+      case TIMESTAMP:
+        return evaluateDateTimeValue(expr, column, evaluator);
+    }
+    throw new IllegalArgumentException(
+        expr + " can not be converted to column type: " + column.type());
+  }
+
+  private static Object evaluateDateTimeValue(
+      net.sf.jsqlparser.expression.Expression expr,
+      Types.NestedField column,
+      DateTimeExpressionEvaluator evaluator) {
+    Object value = evaluator.evaluate(expr);
+    switch (column.type().typeId()) {
+      case DATE:
+        if (value instanceof String) {
+          return Date.valueOf((String) value).toLocalDate().toEpochDay();
+        } else if (value instanceof java.time.LocalDate) {
+          return ((java.time.LocalDate) value).toEpochDay();
+        } else if (value instanceof OffsetDateTime) {
+          return ((OffsetDateTime) value).toLocalDate().toEpochDay();
+        } else if (value instanceof ZonedDateTime) {
+          return ((ZonedDateTime) value).toLocalDate().toEpochDay();
         }
         break;
       case TIME:
-        String timeStr = getDateTimeLiteralStr(expr, "time");
-        if (timeStr != null) {
-          return Time.valueOf(timeStr).toLocalTime().getLong(ChronoField.MICRO_OF_DAY);
+        if (value instanceof String) {
+          return Time.valueOf((String) value).toLocalTime().getLong(ChronoField.MICRO_OF_DAY);
+        } else if (value instanceof java.time.LocalTime) {
+          return ((java.time.LocalTime) value).getLong(ChronoField.MICRO_OF_DAY);
+        } else if (value instanceof OffsetDateTime) {
+          return ((OffsetDateTime) value).toLocalTime().getLong(ChronoField.MICRO_OF_DAY);
+        } else if (value instanceof ZonedDateTime) {
+          return ((ZonedDateTime) value).toLocalTime().getLong(ChronoField.MICRO_OF_DAY);
         }
         break;
       case TIMESTAMP:
-        String timestampStr = getDateTimeLiteralStr(expr, "timestamp");
-        if (timestampStr != null) {
+        if (value instanceof String) {
+          String timestampStr = (String) value;
           long timestamp;
           if (column.type().equals(Types.TimestampType.withZone())) {
             timestamp = OffsetDateTime.parse(timestampStr).toEpochSecond();
@@ -302,23 +378,24 @@ public class ExpressionUtil {
             timestamp = LocalDateTime.parse(timestampStr).toEpochSecond(ZoneOffset.ofHours(0));
           }
           return timestamp * 1_000_000L;
+        } else if (value instanceof OffsetDateTime) {
+          return ((OffsetDateTime) value).toEpochSecond() * 1_000_000L;
+        } else if (value instanceof ZonedDateTime) {
+          if (column.type().equals(Types.TimestampType.withZone())) {
+            throw new IllegalArgumentException(
+                value
+                    + " is a wall-clock time and can not be compared with column type: "
+                    + column.type());
+          }
+          return ((ZonedDateTime) value).toLocalDateTime().toEpochSecond(ZoneOffset.ofHours(0))
+              * 1_000_000L;
         }
+        break;
+      default:
         break;
     }
     throw new IllegalArgumentException(
-        expr + " can not be converted to column type: " + column.type());
-  }
-
-  private static String getDateTimeLiteralStr(
-      net.sf.jsqlparser.expression.Expression expr, String type) {
-    String timestampStr = null;
-    if (expr instanceof StringValue) {
-      timestampStr = ((StringValue) expr).getValue();
-    } else if (expr instanceof DateTimeLiteralExpression
-        && ((DateTimeLiteralExpression) expr).getType().name().equalsIgnoreCase(type)) {
-      timestampStr = ((DateTimeLiteralExpression) expr).getValue().replaceAll("^'(.*)'$", "$1");
-    }
-    return timestampStr;
+        value + " can not be converted to column type: " + column.type());
   }
 
   private enum ComparisonOperator {
