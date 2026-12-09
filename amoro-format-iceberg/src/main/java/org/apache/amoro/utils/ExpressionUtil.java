@@ -22,6 +22,7 @@ import net.sf.jsqlparser.expression.DateTimeLiteralExpression;
 import net.sf.jsqlparser.expression.DoubleValue;
 import net.sf.jsqlparser.expression.LongValue;
 import net.sf.jsqlparser.expression.NotExpression;
+import net.sf.jsqlparser.expression.Parenthesis;
 import net.sf.jsqlparser.expression.StringValue;
 import net.sf.jsqlparser.expression.operators.conditional.AndExpression;
 import net.sf.jsqlparser.expression.operators.conditional.OrExpression;
@@ -190,6 +191,9 @@ public class ExpressionUtil {
       return in.isNot()
           ? Expressions.notIn(column.name(), values)
           : Expressions.in(column.name(), values);
+    } else if (whereExpr instanceof Parenthesis) {
+      Parenthesis parenthesis = (Parenthesis) whereExpr;
+      return convertSparkExpressionToIceberg(parenthesis.getExpression(), tableColumns);
     } else if (whereExpr instanceof NotExpression) {
       NotExpression not = (NotExpression) whereExpr;
       return Expressions.not(convertSparkExpressionToIceberg(not.getExpression(), tableColumns));
