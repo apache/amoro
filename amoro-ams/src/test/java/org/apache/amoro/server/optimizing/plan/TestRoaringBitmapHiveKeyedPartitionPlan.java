@@ -35,8 +35,8 @@ import org.junit.runners.Parameterized;
 import java.util.List;
 
 /**
- * Runs all {@link TestHiveKeyedPartitionPlan} cases with RoaringBitmap planning enabled, and adds
- * a move-files-only regression case: when {@link
+ * Runs all {@link TestHiveKeyedPartitionPlan} cases with RoaringBitmap planning enabled, and adds a
+ * move-files-only regression case: when {@link
  * TableProperties#SELF_OPTIMIZING_FULL_REWRITE_ALL_FILES} is disabled, files already in the hive
  * location must be removed from the rewrite plan, in RoaringBitmap mode as well as in list mode.
  */

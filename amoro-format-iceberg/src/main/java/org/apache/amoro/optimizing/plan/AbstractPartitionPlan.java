@@ -192,8 +192,8 @@ public abstract class AbstractPartitionPlan implements PartitionEvaluator {
   }
 
   /**
-   * Registers a data file for rewriting with its delete files. The deletes are stored either as
-   * the original list or as {@link RoaringBitmap} indices, depending on {@link
+   * Registers a data file for rewriting with its delete files. The deletes are stored either as the
+   * original list or as {@link RoaringBitmap} indices, depending on {@link
    * OptimizingConfig#isUseRoaringBitmapInPlanning()}.
    */
   protected void putRewriteDataFile(DataFile dataFile, List<ContentFile<?>> deletes) {
@@ -229,9 +229,9 @@ public abstract class AbstractPartitionPlan implements PartitionEvaluator {
   }
 
   /**
-   * Removes rewrite data files matching the predicate from the plan, regardless of the
-   * underlying storage. Subclasses must use this instead of touching the rewrite maps directly,
-   * so that the RoaringBitmap-based counterparts stay consistent.
+   * Removes rewrite data files matching the predicate from the plan, regardless of the underlying
+   * storage. Subclasses must use this instead of touching the rewrite maps directly, so that the
+   * RoaringBitmap-based counterparts stay consistent.
    */
   protected void removeRewriteDataFilesIf(Predicate<DataFile> predicate) {
     if (config.isUseRoaringBitmapInPlanning()) {
@@ -254,8 +254,8 @@ public abstract class AbstractPartitionPlan implements PartitionEvaluator {
   }
 
   /**
-   * Iterates over undersized segment files with their delete files. When RoaringBitmap planning
-   * is enabled, the bitmap indices are converted back to delete files for the consumer.
+   * Iterates over undersized segment files with their delete files. When RoaringBitmap planning is
+   * enabled, the bitmap indices are converted back to delete files for the consumer.
    */
   protected void forEachUndersizedSegmentFile(BiConsumer<DataFile, List<ContentFile<?>>> action) {
     if (config.isUseRoaringBitmapInPlanning()) {

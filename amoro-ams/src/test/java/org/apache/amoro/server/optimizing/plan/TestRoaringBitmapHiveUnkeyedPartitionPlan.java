@@ -35,12 +35,12 @@ import org.junit.runners.Parameterized;
 import java.util.List;
 
 /**
- * Runs all {@link TestHiveUnkeyedPartitionPlan} cases with RoaringBitmap planning enabled, and
- * adds a move-files-only regression case to make sure files written outside the hive location are
- * kept in the rewrite plan when {@link
- * TableProperties#SELF_OPTIMIZING_FULL_REWRITE_ALL_FILES} is disabled, in RoaringBitmap mode as
- * well as in list mode. Unkeyed base files are written by the mixed engine outside the hive
- * location, so they are moved to the hive location instead of being filtered out.
+ * Runs all {@link TestHiveUnkeyedPartitionPlan} cases with RoaringBitmap planning enabled, and adds
+ * a move-files-only regression case to make sure files written outside the hive location are kept
+ * in the rewrite plan when {@link TableProperties#SELF_OPTIMIZING_FULL_REWRITE_ALL_FILES} is
+ * disabled, in RoaringBitmap mode as well as in list mode. Unkeyed base files are written by the
+ * mixed engine outside the hive location, so they are moved to the hive location instead of being
+ * filtered out.
  */
 @RunWith(Parameterized.class)
 public class TestRoaringBitmapHiveUnkeyedPartitionPlan extends TestHiveUnkeyedPartitionPlan {
@@ -65,14 +65,12 @@ public class TestRoaringBitmapHiveUnkeyedPartitionPlan extends TestHiveUnkeyedPa
         OptimizingTestHelpers.generateRecord(tableTestHelper(), 1, 4, "2022-01-01T12:00:00");
     OptimizingTestHelpers.appendBase(
         getMixedTable(),
-        tableTestHelper()
-            .writeBaseStore(getMixedTable(), beginTransaction(), newRecords, false));
+        tableTestHelper().writeBaseStore(getMixedTable(), beginTransaction(), newRecords, false));
     newRecords =
         OptimizingTestHelpers.generateRecord(tableTestHelper(), 5, 8, "2022-01-01T12:00:00");
     OptimizingTestHelpers.appendBase(
         getMixedTable(),
-        tableTestHelper()
-            .writeBaseStore(getMixedTable(), beginTransaction(), newRecords, false));
+        tableTestHelper().writeBaseStore(getMixedTable(), beginTransaction(), newRecords, false));
 
     // trigger full optimizing through the hive refresh interval
     updateTableProperty(HiveTableProperties.REFRESH_HIVE_INTERVAL, 1 + "");
