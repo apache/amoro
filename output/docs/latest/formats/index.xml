@@ -12,11 +12,25 @@
 		
 			<atom:link href="https://amoro.apache.org/docs/latest/formats/index.xml" rel="self" type="application/rss+xml" />
 			<item>
+				<title>Hudi</title>
+				<link>https://amoro.apache.org/docs/latest/hudi-format/</link>
+				<pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate>
+				<guid>https://amoro.apache.org/docs/latest/hudi-format/</guid>
+				<description>&lt;!--&#xA; - Licensed to the Apache Software Foundation (ASF) under one or more&#xA; - contributor license agreements.  See the NOTICE file distributed with&#xA; - this work for additional information regarding copyright ownership.&#xA; - The ASF licenses this file to You under the Apache License, Version 2.0&#xA; - (the &#34;License&#34;); you may not use this file except in compliance with&#xA; - the License.  You may obtain a copy of the License at&#xA; -&#xA; -   http://www.apache.org/licenses/LICENSE-2.0&#xA; -&#xA; - Unless required by applicable law or agreed to in writing, software&#xA; - distributed under the License is distributed on an &#34;AS IS&#34; BASIS,&#xA; - WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.&#xA; - See the License for the specific language governing permissions and&#xA; - limitations under the License.&#xA; --&gt;&#xA;&lt;h1 id=&#34;hudi-format&#34;&gt;Hudi Format&lt;/h1&gt;&#xA;&lt;p&gt;Amoro can register existing &lt;a href=&#34;https://hudi.apache.org/&#34;&gt;Apache Hudi&lt;/a&gt; tables and display their metadata.&lt;/p&gt;</description>
+			</item>
+			<item>
 				<title>Iceberg</title>
 				<link>https://amoro.apache.org/docs/latest/iceberg-format/</link>
 				<pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate>
 				<guid>https://amoro.apache.org/docs/latest/iceberg-format/</guid>
 				<description>&lt;!--&#xA; - Licensed to the Apache Software Foundation (ASF) under one or more&#xA; - contributor license agreements.  See the NOTICE file distributed with&#xA; - this work for additional information regarding copyright ownership.&#xA; - The ASF licenses this file to You under the Apache License, Version 2.0&#xA; - (the &#34;License&#34;); you may not use this file except in compliance with&#xA; - the License.  You may obtain a copy of the License at&#xA; -&#xA; -   http://www.apache.org/licenses/LICENSE-2.0&#xA; -&#xA; - Unless required by applicable law or agreed to in writing, software&#xA; - distributed under the License is distributed on an &#34;AS IS&#34; BASIS,&#xA; - WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.&#xA; - See the License for the specific language governing permissions and&#xA; - limitations under the License.&#xA; --&gt;&#xA;&lt;h1 id=&#34;iceberg-format&#34;&gt;Iceberg Format&lt;/h1&gt;&#xA;&lt;p&gt;Iceberg format refers to &lt;a href=&#34;https://iceberg.apache.org&#34;&gt;Apache Iceberg&lt;/a&gt; table, which is an open table format for large analytical datasets designed to provide scalable, efficient, and secure data storage and query solutions.&#xA;It supports data operations on multiple storage backends and provides features such as ACID transactions, multi-version control, and schema evolution, making data management and querying more flexible and convenient.&lt;/p&gt;</description>
+			</item>
+			<item>
+				<title>Lance</title>
+				<link>https://amoro.apache.org/docs/latest/lance-format/</link>
+				<pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate>
+				<guid>https://amoro.apache.org/docs/latest/lance-format/</guid>
+				<description>&lt;!--&#xA; - Licensed to the Apache Software Foundation (ASF) under one or more&#xA; - contributor license agreements.  See the NOTICE file distributed with&#xA; - this work for additional information regarding copyright ownership.&#xA; - The ASF licenses this file to You under the Apache License, Version 2.0&#xA; - (the &#34;License&#34;); you may not use this file except in compliance with&#xA; - the License.  You may obtain a copy of the License at&#xA; -&#xA; -   http://www.apache.org/licenses/LICENSE-2.0&#xA; -&#xA; - Unless required by applicable law or agreed to in writing, software&#xA; - distributed under the License is distributed on an &#34;AS IS&#34; BASIS,&#xA; - WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.&#xA; - See the License for the specific language governing permissions and&#xA; - limitations under the License.&#xA; --&gt;&#xA;&lt;h1 id=&#34;lance-format&#34;&gt;Lance Format&lt;/h1&gt;&#xA;&lt;p&gt;Amoro can register existing &lt;a href=&#34;https://lancedb.github.io/lance/&#34;&gt;Lance&lt;/a&gt; datasets and display their metadata.&lt;/p&gt;</description>
 			</item>
 			<item>
 				<title>Mixed-Hive</title>

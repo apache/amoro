@@ -38,9 +38,13 @@
   </url><url>
     <loc>https://amoro.apache.org/docs/latest/formats/</loc>
   </url><url>
+    <loc>https://amoro.apache.org/docs/latest/hudi-format/</loc>
+  </url><url>
     <loc>https://amoro.apache.org/docs/latest/iceberg-format/</loc>
   </url><url>
     <loc>https://amoro.apache.org/docs/latest/</loc>
+  </url><url>
+    <loc>https://amoro.apache.org/docs/latest/lance-format/</loc>
   </url><url>
     <loc>https://amoro.apache.org/docs/latest/managing-catalogs/</loc>
   </url><url>

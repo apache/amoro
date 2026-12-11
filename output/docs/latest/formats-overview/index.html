@@ -563,6 +563,14 @@
                             <a href="../mixed-hive-format/">Mixed-Hive</a>
                         </li>
                     
+                        <li>
+                            <a href="../hudi-format/">Hudi</a>
+                        </li>
+                    
+                        <li>
+                            <a href="../lance-format/">Lance</a>
+                        </li>
+                    
                 </ul>
         </div>
             
@@ -700,13 +708,72 @@ Snapshots bring MVCC, ACID, and Transaction capabilities to data lakes.</li>
 <a href="https://hudi.apache.org/">Hudi</a> and <a href="https://delta.io/">Delta</a> may have some differences in specific functions, but we see that the standard of table formats is gradually established with the functional convergence of these three open-source projects in the past two years.</p>
 <p>For users, the design goal of Amoro is to provide an out-of-the-box data lake system. Internally, Amoro&rsquo;s design philosophy is to use different table formats as storage engines for data lakes.
 This design pattern is more common in open-source systems such as MySQL and ClickHouse.</p>
-<p>Currently, Amoro mainly provides the following four table formats:</p>
+<p>Currently, Amoro supports the following table formats:</p>
 <ul>
-<li><strong>Iceberg format:</strong> Users can directly entrust their Iceberg tables to Amoro for maintenance, so that users can not only use all the functions of Iceberg tables, but also enjoy the performance and stability improvements brought by Amoro.</li>
-<li><strong>Mixed-Iceberg format:</strong> Amoro provides a set of more optimized formats for streaming update scenarios on top of the Iceberg format. If users have high performance requirements for streaming updates or have demands for CDC incremental data reading functions, they can choose to use the Mixed-Iceberg format.</li>
-<li><strong>Mixed-Hive format:</strong> Many users do not want to affect the business originally built on Hive while using data lakes. Therefore, Amoro provides the Mixed-Hive format, which can upgrade Hive tables to Mixed-Hive format only through metadata migration, and the original Hive tables can still be used normally. This ensures business stability and benefits from the advantages of data lake computing.</li>
-<li><strong>Paimon format:</strong> Amoro supports displaying metadata information in the Paimon format, including Schema, Options, Files, Snapshots, DDLs, and Compaction information.</li>
+<li><strong><a href="../iceberg-format/">Iceberg format</a>:</strong> Users can directly entrust their Iceberg tables to Amoro for maintenance, so that users can not only use all the functions of Iceberg tables, but also enjoy the performance and stability improvements brought by Amoro. Automatic maintenance and self-optimizing apply to V1/V2 tables with the required settings; AMS maintenance and optimizing are unavailable for V3, and metadata reads depend on the features supported by the bundled Iceberg reader (see <a href="../iceberg-format/#format-version-compatibility">version compatibility</a>).</li>
+<li><strong><a href="../mixed-iceberg-format/">Mixed-Iceberg format</a>:</strong> Amoro provides a set of more optimized formats for streaming update scenarios on top of the Iceberg format. If users have high performance requirements for streaming updates or have demands for CDC incremental data reading functions, they can choose to use the Mixed-Iceberg format.</li>
+<li><strong><a href="../mixed-hive-format/">Mixed-Hive format</a>:</strong> Many users do not want to affect the business originally built on Hive while using data lakes. Therefore, Amoro provides the Mixed-Hive format, which can upgrade Hive tables to Mixed-Hive format only through metadata migration, and the original Hive tables can still be used normally. This ensures business stability and benefits from the advantages of data lake computing.</li>
+<li><strong><a href="../paimon-format/">Paimon format</a>:</strong> Amoro supports displaying metadata information in the Paimon format, including Schema, Options, Files, Snapshots, DDLs, and Compaction information. Native Paimon compaction metadata is displayed; AMS does not schedule that work.</li>
+<li><strong><a href="../hudi-format/">Hudi format</a>:</strong> Amoro supports displaying metadata information for existing Hudi tables, including Schema, Files, Timeline, and native compaction/clustering metadata. Native Hudi compaction/clustering metadata is displayed; AMS does not schedule that work.</li>
+<li><strong><a href="../lance-format/">Lance format</a>:</strong> Amoro supports displaying metadata information for existing Lance datasets, including Schema, Files, Dataset Versions, Tags, and Branches.</li>
+<li><strong>Hive format:</strong> Register existing Hive tables through an external Hive Metastore catalog and browse table metadata. See <a href="../managing-catalogs/">Managing Catalogs</a> for catalog setup.</li>
 </ul>
+<p>The table details page groups process history into <strong>Optimizing</strong>, <strong>Cleanup</strong>, and <strong>Profiling</strong> tabs. AMS actions depend on the server and table settings.</p>
+<table>
+	<thead>
+			<tr>
+					<th>Format</th>
+					<th>Optimizing</th>
+					<th>Cleanup</th>
+					<th>Profiling</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td>Iceberg (V1/V2)</td>
+					<td>AMS self-optimizing</td>
+					<td>Expire Snapshots, Clean Orphan Files, Clean Dangling Delete Files, Expire Data</td>
+					<td>Auto Create Tags</td>
+			</tr>
+			<tr>
+					<td>Mixed-Iceberg</td>
+					<td>AMS self-optimizing</td>
+					<td>Expire Snapshots, Clean Orphan Files, Clean Dangling Delete Files, Expire Data</td>
+					<td>No</td>
+			</tr>
+			<tr>
+					<td>Mixed-Hive</td>
+					<td>AMS self-optimizing</td>
+					<td>Expire Snapshots, Clean Orphan Files, Clean Dangling Delete Files, Expire Data</td>
+					<td>No</td>
+			</tr>
+			<tr>
+					<td>Paimon</td>
+					<td>Native compaction, display only</td>
+					<td>No</td>
+					<td>No</td>
+			</tr>
+			<tr>
+					<td>Hudi</td>
+					<td>Native compaction and clustering, display only</td>
+					<td>No</td>
+					<td>No</td>
+			</tr>
+			<tr>
+					<td>Lance</td>
+					<td>No</td>
+					<td>No</td>
+					<td>No</td>
+			</tr>
+			<tr>
+					<td>Hive</td>
+					<td>No</td>
+					<td>No</td>
+					<td>No</td>
+			</tr>
+	</tbody>
+</table>
+<p>Mixed-Hive can also synchronize Hive metadata when enabled. Paimon compaction and Hudi compaction and clustering run outside AMS.</p>
 </div>
                 
                     
