@@ -57,6 +57,39 @@ SET execution.runtime-mode = batch;
 SET table.dynamic-table-options.enabled=true;
 ```
 
+### Read the BaseStore of a mixed-format table
+
+In batch mode, append `.base` to the table name to read only its BaseStore. Quote
+the complete object name so that the dot is part of the name:
+
+```sql
+SET execution.runtime-mode = batch;
+SET table.dynamic-table-options.enabled = true;
+
+SELECT * FROM amoro_catalog.my_database.`orders.base`;
+
+SELECT * FROM amoro_catalog.my_database.`orders.base`
+  /*+ OPTIONS('snapshot-id'='4411985347497777546') */;
+
+SELECT * FROM amoro_catalog.my_database.`orders.base`
+  /*+ OPTIONS('as-of-timestamp'='1690000000000') */;
+```
+
+This alias is available for Mixed-Iceberg and Mixed-Hive tables, with or without
+a primary key. For a primary-key table, it excludes the ChangeStore, so recent
+changes that have not been optimized into the BaseStore are absent. Query the
+parent table for the merged result.
+
+The alias is read-only: inserts and catalog mutations are rejected. It requires
+batch execution and does not accept `streaming=true`. Snapshot IDs and timestamps
+refer to the BaseStore's retained Iceberg snapshots. Reads use the current
+physical BaseStore schema and Iceberg's snapshot selection semantics; an expired
+or unknown snapshot fails rather than falling back to the latest snapshot.
+
+An existing table whose name ends in `.base` takes precedence over the alias.
+Otherwise, once the parent exists, its `.base` path is reserved for the read-only
+alias. Native Iceberg and Paimon tables do not expose this alias.
+
 ### Batch mode (non-primary key table)
 
 Non-primary key tables support reading full data in batch mode, specifying snapshot data with snapshot-id or timestamp, and specifying the incremental data of the snapshot interval.

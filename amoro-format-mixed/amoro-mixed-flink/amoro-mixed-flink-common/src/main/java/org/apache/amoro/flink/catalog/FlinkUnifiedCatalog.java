@@ -175,6 +175,25 @@ public class FlinkUnifiedCatalog extends AbstractCatalog {
   @Override
   public CatalogBaseTable getTable(ObjectPath tablePath)
       throws TableNotExistException, CatalogException {
+    if (tablePath.getObjectName().endsWith(".base")) {
+      AmoroTable<?> literalTable = null;
+      try {
+        if (unifiedCatalog.tableExists(tablePath.getDatabaseName(), tablePath.getObjectName())) {
+          literalTable = loadAmoroTable(tablePath);
+        }
+      } catch (NoSuchDatabaseException | NoSuchTableException e) {
+        literalTable = null;
+      }
+      if (literalTable != null) {
+        return getCatalogTableFromAmoroTable(literalTable, tablePath);
+      }
+      Optional<AmoroTable<?>> parentTable = baseStoreParent(tablePath);
+      if (parentTable.isPresent()) {
+        return getCatalogTableFromAmoroTable(parentTable.get(), tablePath);
+      }
+      throw new TableNotExistException(getName(), tablePath);
+    }
+
     TableIdentifier tableIdentifier =
         TableIdentifier.of(
             this.amoroCatalogName, tablePath.getDatabaseName(), tablePath.getObjectName());
@@ -217,7 +236,10 @@ public class FlinkUnifiedCatalog extends AbstractCatalog {
   @Override
   public boolean tableExists(ObjectPath tablePath) {
     try {
-      return unifiedCatalog.tableExists(tablePath.getDatabaseName(), tablePath.getObjectName());
+      if (unifiedCatalog.tableExists(tablePath.getDatabaseName(), tablePath.getObjectName())) {
+        return true;
+      }
+      return baseStoreParent(tablePath).isPresent();
     } catch (NoSuchDatabaseException | NoSuchTableException e) {
       return false;
     }
@@ -226,6 +248,7 @@ public class FlinkUnifiedCatalog extends AbstractCatalog {
   @Override
   public void dropTable(ObjectPath tablePath, boolean ignoreIfNotExists)
       throws TableNotExistException {
+    checkNotBaseStoreAlias(tablePath);
     try {
       unifiedCatalog.dropTable(tablePath.getDatabaseName(), tablePath.getObjectName(), true);
     } catch (NoSuchTableException e) {
@@ -238,6 +261,9 @@ public class FlinkUnifiedCatalog extends AbstractCatalog {
   @Override
   public void renameTable(ObjectPath tablePath, String newTableName, boolean ignoreIfNotExists)
       throws TableNotExistException, TableAlreadyExistException, CatalogException {
+    checkNotBaseStoreAlias(tablePath);
+    ObjectPath targetPath = new ObjectPath(tablePath.getDatabaseName(), newTableName);
+    checkNotBaseStoreAlias(targetPath);
     AbstractCatalog catalog = originalCatalog(tablePath);
     catalog.renameTable(tablePath, newTableName, ignoreIfNotExists);
   }
@@ -245,6 +271,7 @@ public class FlinkUnifiedCatalog extends AbstractCatalog {
   @Override
   public void createTable(ObjectPath tablePath, CatalogBaseTable table, boolean ignoreIfExists)
       throws TableAlreadyExistException, DatabaseNotExistException, CatalogException {
+    checkNotBaseStoreAlias(tablePath);
     Configuration configuration = new Configuration();
     table.getOptions().forEach(configuration::setString);
     unifiedCatalog.refresh();
@@ -284,6 +311,7 @@ public class FlinkUnifiedCatalog extends AbstractCatalog {
   @Override
   public void alterTable(ObjectPath tablePath, CatalogBaseTable newTable, boolean ignoreIfNotExists)
       throws TableNotExistException, CatalogException {
+    checkNotBaseStoreAlias(tablePath);
     AbstractCatalog catalog = originalCatalog(tablePath);
     catalog.alterTable(tablePath, newTable, ignoreIfNotExists);
   }
@@ -334,6 +362,7 @@ public class FlinkUnifiedCatalog extends AbstractCatalog {
       boolean ignoreIfExists)
       throws TableNotExistException, TableNotPartitionedException, PartitionSpecInvalidException,
           PartitionAlreadyExistsException, CatalogException {
+    checkNotBaseStoreAlias(tablePath);
     AbstractCatalog catalog = originalCatalog(tablePath);
     catalog.createPartition(tablePath, partitionSpec, partition, ignoreIfExists);
   }
@@ -342,6 +371,7 @@ public class FlinkUnifiedCatalog extends AbstractCatalog {
   public void dropPartition(
       ObjectPath tablePath, CatalogPartitionSpec partitionSpec, boolean ignoreIfNotExists)
       throws PartitionNotExistException, CatalogException {
+    checkNotBaseStoreAlias(tablePath);
     AbstractCatalog catalog = originalCatalog(tablePath);
     catalog.dropPartition(tablePath, partitionSpec, ignoreIfNotExists);
   }
@@ -353,6 +383,7 @@ public class FlinkUnifiedCatalog extends AbstractCatalog {
       CatalogPartition newPartition,
       boolean ignoreIfNotExists)
       throws PartitionNotExistException, CatalogException {
+    checkNotBaseStoreAlias(tablePath);
     AbstractCatalog catalog = originalCatalog(tablePath);
     catalog.alterPartition(tablePath, partitionSpec, newPartition, ignoreIfNotExists);
   }
@@ -428,6 +459,7 @@ public class FlinkUnifiedCatalog extends AbstractCatalog {
   public void alterTableStatistics(
       ObjectPath tablePath, CatalogTableStatistics tableStatistics, boolean ignoreIfNotExists)
       throws TableNotExistException, CatalogException {
+    checkNotBaseStoreAlias(tablePath);
     AbstractCatalog catalog = originalCatalog(tablePath);
     catalog.alterTableStatistics(tablePath, tableStatistics, ignoreIfNotExists);
   }
@@ -436,6 +468,7 @@ public class FlinkUnifiedCatalog extends AbstractCatalog {
   public void alterTableColumnStatistics(
       ObjectPath tablePath, CatalogColumnStatistics columnStatistics, boolean ignoreIfNotExists)
       throws TableNotExistException, CatalogException, TablePartitionedException {
+    checkNotBaseStoreAlias(tablePath);
     AbstractCatalog catalog = originalCatalog(tablePath);
     catalog.alterTableColumnStatistics(tablePath, columnStatistics, ignoreIfNotExists);
   }
@@ -447,6 +480,7 @@ public class FlinkUnifiedCatalog extends AbstractCatalog {
       CatalogTableStatistics partitionStatistics,
       boolean ignoreIfNotExists)
       throws PartitionNotExistException, CatalogException {
+    checkNotBaseStoreAlias(tablePath);
     AbstractCatalog catalog = originalCatalog(tablePath);
     catalog.alterPartitionStatistics(
         tablePath, partitionSpec, partitionStatistics, ignoreIfNotExists);
@@ -459,6 +493,7 @@ public class FlinkUnifiedCatalog extends AbstractCatalog {
       CatalogColumnStatistics columnStatistics,
       boolean ignoreIfNotExists)
       throws PartitionNotExistException, CatalogException {
+    checkNotBaseStoreAlias(tablePath);
     AbstractCatalog catalog = originalCatalog(tablePath);
     catalog.alterPartitionColumnStatistics(
         tablePath, partitionSpec, columnStatistics, ignoreIfNotExists);
@@ -479,6 +514,12 @@ public class FlinkUnifiedCatalog extends AbstractCatalog {
   }
 
   private AbstractCatalog originalCatalog(ObjectPath tablePath) {
+    if (tablePath.getObjectName().endsWith(".base")) {
+      Optional<AmoroTable<?>> parent = baseStoreParent(tablePath);
+      if (parent.isPresent()) {
+        return originalCatalog(parent.get());
+      }
+    }
     AmoroTable<?> amoroTable = loadAmoroTable(tablePath);
     return originalCatalog(amoroTable);
   }
@@ -489,6 +530,79 @@ public class FlinkUnifiedCatalog extends AbstractCatalog {
 
   private AmoroTable<?> loadAmoroTable(ObjectPath tablePath) {
     return unifiedCatalog.loadTable(tablePath.getDatabaseName(), tablePath.getObjectName());
+  }
+
+  private Optional<AmoroTable<?>> baseStoreParent(ObjectPath tablePath) {
+    String tableName = tablePath.getObjectName();
+    if (!tableName.endsWith(".base")) {
+      return Optional.empty();
+    }
+    String parentName = tableName.substring(0, tableName.length() - ".base".length());
+    if (parentName.isEmpty()) {
+      return Optional.empty();
+    }
+    try {
+      if (unifiedCatalog.tableExists(tablePath.getDatabaseName(), tableName)) {
+        return Optional.empty();
+      }
+    } catch (NoSuchDatabaseException e) {
+      return Optional.empty();
+    } catch (NoSuchTableException e) {
+      // A missing literal table can still identify a base store alias.
+    }
+    AmoroTable<?> parent;
+    try {
+      parent = unifiedCatalog.loadTable(tablePath.getDatabaseName(), parentName);
+    } catch (NoSuchDatabaseException | NoSuchTableException e) {
+      return Optional.empty();
+    }
+    TableFormat parentFormat = parent.format();
+    if (parentFormat != TableFormat.MIXED_ICEBERG && parentFormat != TableFormat.MIXED_HIVE) {
+      return Optional.empty();
+    }
+    Set<TableFormat> enabledFormats =
+        CatalogUtil.tableFormats(unifiedCatalog.metastoreType(), unifiedCatalog.properties());
+    if (!enabledFormats.contains(parentFormat)) {
+      return Optional.empty();
+    }
+    return Optional.of(parent);
+  }
+
+  private boolean isBaseStoreAlias(ObjectPath tablePath) {
+    return baseStoreParent(tablePath).isPresent();
+  }
+
+  private void checkNotBaseStoreAlias(ObjectPath tablePath) throws CatalogException {
+    if (isBaseStoreAlias(tablePath)) {
+      throw new CatalogException("Table path " + tablePath + " is a read-only base store alias.");
+    }
+  }
+
+  private CatalogBaseTable getCatalogTableFromAmoroTable(
+      AmoroTable<?> amoroTable, ObjectPath tablePath) throws TableNotExistException {
+    if (!CatalogUtil.tableFormats(unifiedCatalog.metastoreType(), unifiedCatalog.properties())
+        .contains(amoroTable.format())) {
+      throw new TableNotExistException(getName(), tablePath);
+    }
+    AbstractCatalog catalog = originalCatalog(amoroTable);
+    TableMetaStore tableMetaStore = unifiedCatalog.authenticationContext();
+    try {
+      CatalogTable catalogTable =
+          (CatalogTable) tableMetaStore.doAs(() -> catalog.getTable(tablePath));
+      final Map<String, String> flinkProperties = Maps.newHashMap(catalogTable.getOptions());
+      flinkProperties.put(TABLE_FORMAT.key(), amoroTable.format().toString());
+      return CatalogTable.of(
+          catalogTable.getUnresolvedSchema(),
+          catalogTable.getComment(),
+          catalogTable.getPartitionKeys(),
+          flinkProperties);
+    } catch (RuntimeException e) {
+      if (e.getCause() instanceof TableNotExistException
+          || e.getCause() instanceof NoSuchTableException) {
+        throw new TableNotExistException(getName(), tablePath);
+      }
+      throw e;
+    }
   }
 
   private AbstractCatalog createOriginalCatalog(
