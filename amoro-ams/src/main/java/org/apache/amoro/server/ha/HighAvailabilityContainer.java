@@ -20,13 +20,13 @@ package org.apache.amoro.server.ha;
 
 import org.apache.amoro.client.AmsServerInfo;
 
-import java.util.List;
-
 /**
  * Common interface for high availability (HA) containers.
  *
  * <p>Provides a unified contract for AMS HA implementations (ZK/DATABASE) to wait for leadership,
- * wait for follower state, and close resources.
+ * wait for follower state, and close resources. An HA container is only concerned with leader
+ * election; node membership and bucket assignment are handled by {@link
+ * org.apache.amoro.server.BucketAssignStore}.
  */
 public interface HighAvailabilityContainer {
 
@@ -48,21 +48,6 @@ public interface HighAvailabilityContainer {
   void close();
 
   /**
-   * In master-slave mode, this is used for AMS nodes to register and participate in the master
-   * election process.
-   *
-   * @throws Exception If registration fails or participation in the primary election fails.
-   */
-  void registerAndElect() throws Exception;
-
-  /**
-   * Used in master-slave mode to obtain information about all currently registered AMS nodes.
-   *
-   * @return List<AmsServerInfo>
-   */
-  List<AmsServerInfo> getAliveNodes();
-
-  /**
    * Used to determine whether the current AMS node is the primary node.
    *
    * @return true if the current AMS node is the primary node, false otherwise
@@ -77,9 +62,7 @@ public interface HighAvailabilityContainer {
   AmsServerInfo getTableServiceServerInfo();
 
   /**
-   * Get current AMS node's optimizing service server info (host + optimizing Thrift port). This
-   * must be consistent with the {@link AmsServerInfo} written into {@link
-   * org.apache.amoro.server.BucketAssignStore} so that bucket lookups can match the stored nodeKey.
+   * Get current AMS node's optimizing service server info (host + optimizing Thrift port).
    *
    * @return {@link AmsServerInfo}
    */

@@ -21,7 +21,6 @@ package org.apache.amoro.server;
 import org.apache.amoro.client.AmsServerInfo;
 import org.apache.amoro.config.Configurations;
 import org.apache.amoro.exception.BucketAssignStoreException;
-import org.apache.amoro.server.ha.HighAvailabilityContainer;
 import org.apache.amoro.shade.guava32.com.google.common.annotations.VisibleForTesting;
 import org.apache.amoro.shade.guava32.com.google.common.util.concurrent.ThreadFactoryBuilder;
 import org.slf4j.Logger;
@@ -54,9 +53,7 @@ public class AmsAssignService {
               .setDaemon(true)
               .build());
 
-  private final HighAvailabilityContainer haContainer;
   private final BucketAssignStore assignStore;
-  private final Configurations serviceConfig;
   private final int bucketIdTotalCount;
   private final long nodeOfflineTimeoutMs;
   private final long assignIntervalSeconds;
@@ -66,21 +63,11 @@ public class AmsAssignService {
     return running;
   }
 
-  public AmsAssignService(HighAvailabilityContainer haContainer, Configurations serviceConfig) {
-    this(haContainer, serviceConfig, null);
-  }
-
   /**
    * @param assignStore if non-null, used as the bucket assignment store; otherwise one is created
-   *     via {@link BucketAssignStoreFactory} (same instance can be shared with {@code
-   *     DefaultTableService}).
+   *     via {@link BucketAssignStoreFactory}.
    */
-  public AmsAssignService(
-      HighAvailabilityContainer haContainer,
-      Configurations serviceConfig,
-      BucketAssignStore assignStore) {
-    this.haContainer = haContainer;
-    this.serviceConfig = serviceConfig;
+  public AmsAssignService(Configurations serviceConfig, BucketAssignStore assignStore) {
     this.bucketIdTotalCount =
         serviceConfig.getInteger(AmoroManagementConf.HA_BUCKET_ID_TOTAL_COUNT);
     this.nodeOfflineTimeoutMs =
@@ -88,19 +75,13 @@ public class AmsAssignService {
     this.assignIntervalSeconds =
         serviceConfig.get(AmoroManagementConf.HA_ASSIGN_INTERVAL).getSeconds();
     this.assignStore =
-        assignStore != null
-            ? assignStore
-            : BucketAssignStoreFactory.create(haContainer, serviceConfig);
+        assignStore != null ? assignStore : BucketAssignStoreFactory.create(serviceConfig);
   }
 
   /**
    * Start the assignment service. Only works in master-slave mode and when current node is leader.
    */
   public void start() {
-    if (!serviceConfig.getBoolean(AmoroManagementConf.HA_USE_MASTER_SLAVE_MODE)) {
-      LOG.info("Master-slave mode is not enabled, skip starting bucket assignment service");
-      return;
-    }
     if (running) {
       LOG.warn("Bucket assignment service is already running");
       return;
@@ -132,12 +113,7 @@ public class AmsAssignService {
   @VisibleForTesting
   public void doAssign() {
     try {
-      if (!haContainer.hasLeadership()) {
-        LOG.debug("Current node is not leader, skip bucket assignment");
-        return;
-      }
-
-      List<AmsServerInfo> aliveNodes = haContainer.getAliveNodes();
+      List<AmsServerInfo> aliveNodes = assignStore.getAliveNodes();
       if (aliveNodes.isEmpty()) {
         LOG.debug("No alive nodes found, skip bucket assignment");
         return;
@@ -151,16 +127,29 @@ public class AmsAssignService {
           detectNodeChanges(aliveNodes, currentAssignments, aliveNodeMap, normalized.assignedNodes);
 
       if (!change.needReassign()) {
-        // Even if no node changes, check if current assignments are balanced.
-        // This handles cases where previous rebalancing was incomplete or
-        // assignments became uneven due to historical reasons.
-        if (isUnbalanced(aliveNodes, normalized.assignments)) {
-          LOG.info(
-              "No node changes detected, but current assignments are unbalanced. Performing rebalance...");
+        // Even if no node changes, reconcile the assignments with the full bucket set. This
+        // handles cases where previous rebalancing was incomplete, assignments became uneven or
+        // got lost (e.g. a leader crashed between two writes, or store data was edited).
+        List<String> unassignedBuckets = findUnassignedBuckets(normalized.assignments);
+        boolean unbalanced = isUnbalanced(aliveNodes, normalized.assignments);
+        if (unbalanced || !unassignedBuckets.isEmpty()) {
           List<String> allBuckets = generateBucketIds();
           Map<AmsServerInfo, List<String>> newAssignments =
               buildNewAssignments(aliveNodes, new HashSet<>(), normalized.assignments);
-          rebalanceExistingAssignments(aliveNodes, allBuckets, newAssignments);
+          if (!unassignedBuckets.isEmpty()) {
+            LOG.warn(
+                "No node changes detected, but {} buckets are assigned to no node. Assigning them: {}",
+                unassignedBuckets.size(),
+                unassignedBuckets);
+            rebalance(aliveNodes, new HashSet<>(), new ArrayList<>(), allBuckets, newAssignments);
+          }
+          if (isUnbalanced(aliveNodes, newAssignments)) {
+            LOG.info(
+                "No node changes detected, but assignments are unbalanced. Performing rebalance...");
+            rebalanceExistingAssignments(aliveNodes, allBuckets, newAssignments);
+          }
+          // Remove assignments for nodes that are no longer alive
+          removeStaleAssignments(aliveNodes, currentAssignments);
           persistAssignments(newAssignments);
         } else {
           refreshLastUpdateTime(aliveNodes);
@@ -175,6 +164,15 @@ public class AmsAssignService {
 
       List<String> bucketsToRedistribute =
           handleOfflineNodes(change.offlineNodes, currentAssignments);
+      // Remove assignments for offline nodes so they don't linger in the store.
+      for (AmsServerInfo offlineNode : change.offlineNodes) {
+        try {
+          assignStore.removeAssignments(offlineNode);
+          LOG.info("Removed assignments for offline node {}", offlineNode);
+        } catch (Exception e) {
+          LOG.warn("Failed to remove assignments for offline node {}", offlineNode, e);
+        }
+      }
       List<String> allBuckets = generateBucketIds();
       Map<AmsServerInfo, List<String>> newAssignments =
           buildNewAssignments(aliveNodes, change.offlineNodes, normalized.assignments);
@@ -185,6 +183,27 @@ public class AmsAssignService {
       // next interval
       LOG.error("Error during bucket assignment", e);
     }
+  }
+
+  /**
+   * Finds buckets that are currently assigned to no node at all. Buckets held by a node that is not
+   * alive but still within its offline timeout are assigned, and therefore not reported.
+   *
+   * @param currentAssignments Current assignments of all nodes known to the store
+   * @return the bucket IDs that no node holds, in ascending order
+   */
+  private List<String> findUnassignedBuckets(Map<AmsServerInfo, List<String>> currentAssignments) {
+    Set<String> assignedBuckets = new HashSet<>();
+    for (List<String> buckets : currentAssignments.values()) {
+      assignedBuckets.addAll(buckets);
+    }
+    List<String> unassignedBuckets = new ArrayList<>();
+    for (String bucketId : generateBucketIds()) {
+      if (!assignedBuckets.contains(bucketId)) {
+        unassignedBuckets.add(bucketId);
+      }
+    }
+    return unassignedBuckets;
   }
 
   /**
@@ -528,8 +547,9 @@ public class AmsAssignService {
         long lastUpdateTime = assignStore.getLastUpdateTime(node);
         boolean shouldMarkOffline;
         if (lastUpdateTime <= 0) {
-          // Missing timestamp means the node's saveAssignments never completed its
-          // updateLastUpdateTime call (e.g. leader crashed between the two ZK writes)
+          // A missing timestamp means the node unregistered itself on shutdown (removeNode
+          // resets it to hand over its buckets), or its saveAssignments never completed the
+          // updateLastUpdateTime call (e.g. leader crashed between the two ZK writes),
           // or the store data was corrupted.  Since the node is already absent from
           // the alive list, treat it as offline immediately to avoid stranded buckets.
           shouldMarkOffline = true;
@@ -672,6 +692,30 @@ public class AmsAssignService {
             entry.getValue());
       } catch (BucketAssignStoreException e) {
         LOG.error("Failed to save assignments for node {}", entry.getKey(), e);
+      }
+    }
+  }
+
+  /**
+   * Remove assignments for nodes that are no longer in the alive list. This prevents stale
+   * assignments from lingering in the store when a node goes offline but its lastUpdateTime hasn't
+   * expired yet (so it wasn't detected as offline by detectNodeChanges).
+   */
+  private void removeStaleAssignments(
+      List<AmsServerInfo> aliveNodes, Map<AmsServerInfo, List<String>> currentAssignments) {
+    Set<String> aliveNodeKeys = new HashSet<>();
+    for (AmsServerInfo node : aliveNodes) {
+      aliveNodeKeys.add(getNodeKey(node));
+    }
+    for (AmsServerInfo assignedNode : currentAssignments.keySet()) {
+      String nodeKey = getNodeKey(assignedNode);
+      if (!aliveNodeKeys.contains(nodeKey)) {
+        try {
+          assignStore.removeAssignments(assignedNode);
+          LOG.info("Removed stale assignments for node {}", assignedNode);
+        } catch (Exception e) {
+          LOG.warn("Failed to remove stale assignments for node {}", assignedNode, e);
+        }
       }
     }
   }

@@ -25,16 +25,22 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import org.apache.amoro.client.AmsServerInfo;
+import org.apache.amoro.properties.AmsHAProperties;
 import org.apache.amoro.shade.zookeeper3.org.apache.curator.framework.CuratorFramework;
+import org.apache.amoro.shade.zookeeper3.org.apache.curator.framework.listen.Listenable;
 import org.apache.amoro.shade.zookeeper3.org.apache.curator.framework.recipes.leader.LeaderLatch;
+import org.apache.amoro.shade.zookeeper3.org.apache.curator.framework.state.ConnectionState;
+import org.apache.amoro.shade.zookeeper3.org.apache.curator.framework.state.ConnectionStateListener;
 import org.apache.amoro.shade.zookeeper3.org.apache.zookeeper.CreateMode;
 import org.apache.amoro.shade.zookeeper3.org.apache.zookeeper.KeeperException;
 import org.apache.amoro.shade.zookeeper3.org.apache.zookeeper.data.Stat;
+import org.apache.amoro.utils.JacksonUtil;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -50,6 +56,7 @@ public class TestZkBucketAssignStore {
   private AmsServerInfo node1;
   private AmsServerInfo node2;
   private MockZkState mockZkState;
+  private List<ConnectionStateListener> connectionListeners;
 
   @Before
   public void setUp() throws Exception {
@@ -219,10 +226,162 @@ public class TestZkBucketAssignStore {
     Assert.assertEquals("Should have 2 nodes", 2, allAssignments.size());
   }
 
+  @Test
+  public void testRegisterNode() throws Exception {
+    assignStore.registerNode(node1);
+
+    List<AmsServerInfo> aliveNodes = assignStore.getAliveNodes();
+    Assert.assertEquals("Should have 1 alive node", 1, aliveNodes.size());
+    Assert.assertEquals(node1.getHost(), aliveNodes.get(0).getHost());
+    Assert.assertEquals(node1.getThriftBindPort(), aliveNodes.get(0).getThriftBindPort());
+  }
+
+  @Test
+  public void testRegisterMultipleNodes() throws Exception {
+    assignStore.registerNode(node1);
+    assignStore.registerNode(node2);
+
+    List<AmsServerInfo> aliveNodes = assignStore.getAliveNodes();
+    Assert.assertEquals("Should have 2 alive nodes", 2, aliveNodes.size());
+  }
+
+  @Test
+  public void testRegisterNodeIdempotent() throws Exception {
+    assignStore.registerNode(node1);
+    assignStore.registerNode(node1); // duplicate should not throw
+
+    List<AmsServerInfo> aliveNodes = assignStore.getAliveNodes();
+    Assert.assertEquals("Should still have 1 alive node", 1, aliveNodes.size());
+  }
+
+  @Test
+  public void testGetAliveNodesEmpty() throws Exception {
+    List<AmsServerInfo> aliveNodes = assignStore.getAliveNodes();
+    Assert.assertNotNull("Should return empty list", aliveNodes);
+    Assert.assertTrue("Should be empty", aliveNodes.isEmpty());
+  }
+
+  @Test
+  public void testRemoveNode() throws Exception {
+    assignStore.registerNode(node1);
+    Assert.assertEquals(1, assignStore.getAliveNodes().size());
+
+    assignStore.removeNode(node1);
+    Assert.assertEquals(0, assignStore.getAliveNodes().size());
+  }
+
+  @Test
+  public void testRemoveNodeNotRegistered() throws Exception {
+    // Should not throw
+    assignStore.removeNode(node1);
+    Assert.assertEquals(0, assignStore.getAliveNodes().size());
+  }
+
+  /** Unregistering only drops the membership; the assignments are left for the assigner. */
+  @Test
+  public void testRemoveNodeKeepsAssignments() throws Exception {
+    assignStore.registerNode(node1);
+    assignStore.saveAssignments(node1, Arrays.asList("1", "2"));
+    Assert.assertTrue(assignStore.getLastUpdateTime(node1) > 0);
+
+    assignStore.removeNode(node1);
+
+    Assert.assertEquals(0, assignStore.getAliveNodes().size());
+    Assert.assertEquals(Arrays.asList("1", "2"), assignStore.getAssignments(node1));
+    // Reset so that the assigner hands the buckets over without waiting for the offline timeout
+    Assert.assertEquals(0, assignStore.getLastUpdateTime(node1));
+  }
+
+  /** A fast restart registers a second node for the same host:port; it is still one node. */
+  @Test
+  public void testGetAliveNodesDedupesSameNode() throws Exception {
+    assignStore.registerNode(node1);
+    // A second session registering the same node: create it directly, as another store would.
+    mockZkState.createNode(
+        AmsHAProperties.getNodesPath("test-cluster") + "/node-0000000002",
+        JacksonUtil.toJSONString(node1).getBytes(StandardCharsets.UTF_8));
+
+    List<AmsServerInfo> aliveNodes = assignStore.getAliveNodes();
+    Assert.assertEquals(1, aliveNodes.size());
+    Assert.assertEquals(node1.getHost(), aliveNodes.get(0).getHost());
+    Assert.assertEquals(node1.getThriftBindPort(), aliveNodes.get(0).getThriftBindPort());
+    // The server info comes from the registration payload, so the rest port is preserved
+    Assert.assertEquals(node1.getRestBindPort(), aliveNodes.get(0).getRestBindPort());
+  }
+
+  /** Registrations whose payload cannot be read are skipped instead of failing the whole list. */
+  @Test
+  public void testGetAliveNodesSkipsUnreadableRegistrations() throws Exception {
+    assignStore.registerNode(node1);
+    String nodesPath = AmsHAProperties.getNodesPath("test-cluster");
+    mockZkState.createNode(nodesPath + "/node-0000000002", new byte[0]);
+    mockZkState.createNode(
+        nodesPath + "/node-0000000003", "not json".getBytes(StandardCharsets.UTF_8));
+
+    List<AmsServerInfo> aliveNodes = assignStore.getAliveNodes();
+    Assert.assertEquals(1, aliveNodes.size());
+    Assert.assertEquals(node1.getThriftBindPort(), aliveNodes.get(0).getThriftBindPort());
+  }
+
+  /** After a reconnect that lost the registration (session loss), the node registers again. */
+  @Test
+  public void testReconnectReRegistersLostRegistration() throws Exception {
+    assignStore.registerNode(node1);
+    // A session loss removes the ephemeral registration behind this client's back.
+    String nodesPath = AmsHAProperties.getNodesPath("test-cluster");
+    mockZkState.deleteNode(nodesPath + "/" + mockZkState.getChildren(nodesPath).get(0));
+    Assert.assertEquals(0, assignStore.getAliveNodes().size());
+
+    fireReconnected();
+
+    List<AmsServerInfo> aliveNodes = assignStore.getAliveNodes();
+    Assert.assertEquals(1, aliveNodes.size());
+    Assert.assertEquals(node1.getThriftBindPort(), aliveNodes.get(0).getThriftBindPort());
+  }
+
+  /** A reconnect while the registration is intact must not add a second registration. */
+  @Test
+  public void testReconnectKeepsExistingRegistration() throws Exception {
+    assignStore.registerNode(node1);
+
+    fireReconnected();
+
+    Assert.assertEquals(
+        1, mockZkState.getChildren(AmsHAProperties.getNodesPath("test-cluster")).size());
+    Assert.assertEquals(1, assignStore.getAliveNodes().size());
+  }
+
+  /** Once unregistered, a reconnect must not bring the node back. */
+  @Test
+  public void testReconnectDoesNotReRegisterUnregisteredNode() throws Exception {
+    assignStore.registerNode(node1);
+    assignStore.removeNode(node1);
+
+    fireReconnected();
+
+    Assert.assertEquals(0, assignStore.getAliveNodes().size());
+  }
+
+  private void fireReconnected() {
+    connectionListeners.forEach(
+        listener -> listener.stateChanged(mockZkClient, ConnectionState.RECONNECTED));
+  }
+
   /** Create a mock CuratorFramework that uses MockZkState for storage. */
   @SuppressWarnings("unchecked")
   private CuratorFramework createMockZkClient() throws Exception {
     CuratorFramework mockClient = mock(CuratorFramework.class);
+    connectionListeners = new ArrayList<>();
+    @SuppressWarnings("unchecked")
+    Listenable<ConnectionStateListener> connectionStateListenable = mock(Listenable.class);
+    doAnswer(
+            invocation -> {
+              connectionListeners.add(invocation.getArgument(0));
+              return null;
+            })
+        .when(connectionStateListenable)
+        .addListener(any());
+    when(mockClient.getConnectionStateListenable()).thenReturn(connectionStateListenable);
 
     // Mock getChildren()
     org.apache.amoro.shade.zookeeper3.org.apache.curator.framework.api.GetChildrenBuilder
