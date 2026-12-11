@@ -849,7 +849,7 @@ configuration as key-value pairs.</p>
 			</tr>
 			<tr>
 					<td>Optimizing</td>
-					<td>Display all the self-optimizing processes of the table, each record shows the number and average size of files before and after Optimize, as well as the execution time of each process.</td>
+					<td>Review self-optimizing processes and their tasks for the current table.</td>
 			</tr>
 			<tr>
 					<td>Cleanup</td>
@@ -866,7 +866,14 @@ configuration as key-value pairs.</p>
 	</tbody>
 </table>
 <p><img src="../images/admin/table_metrics.png" alt="Details tab of a partitioned Iceberg table showing schema, file metrics, and properties"></p>
-<p><img src="../images/admin/table_optimizer_history.png" alt="table-optimize-history"></p>
+<h3 id="review-a-tables-optimizing-history">Review a table&rsquo;s optimizing history</h3>
+<p>Open <strong>Tables</strong>, select a table, and choose the <strong>Optimizing</strong> tab.
+Select <strong>Type</strong> or <strong>Status</strong> to filter the process history. The results refresh
+as soon as you change a filter.</p>
+<p>Each process shows its start and finish times and duration. <strong>Tasks</strong> shows
+successful tasks out of the total. <strong>Input</strong> and <strong>Output</strong> show the total size
+and count of the files. Select a <strong>Process ID</strong> to see the tasks for that run.</p>
+<p><img src="../images/admin/table_optimizer_history.png" alt="Table Optimizing history with one successful minor process"></p>
 <h3 id="review-cleanup-and-profiling-history">Review cleanup and profiling history</h3>
 <p>Open <strong>Tables</strong>, select a table, and choose <strong>Cleanup</strong> or <strong>Profiling</strong>.
 Use <strong>Type</strong> and <strong>Status</strong> to filter the history. Both tabs show each run&rsquo;s
@@ -875,8 +882,12 @@ to see the summary when the process provides one.</p>
 <p><img src="../images/admin/table_cleanup_history.png" alt="Cleanup history showing an example snapshot expiration run"></p>
 <p><img src="../images/admin/table_profiling_history.png" alt="Profiling history showing an example automatic Iceberg tag creation run"></p>
 <h2 id="explore-self-optimizing-status">Explore self-optimizing status</h2>
-<p>The Optimizing page displays self-optimizing status of all tables.
-<img src="../images/admin/optimizer_metrics.png" alt="optimizing-metrics"></p>
+<p>Open <strong>Optimizing</strong> in the sidebar and select <strong>Tables</strong> to check the current
+optimizing status across tables. Filter by <strong>Optimizer Group</strong>, database or
+table name, or select one or more statuses in <strong>Action</strong>. Choose <strong>Search</strong> to
+apply the filters or <strong>Reset</strong> to clear them. Select a table name to open its
+details page.</p>
+<p><img src="../images/admin/optimizer_metrics.png" alt="Optimizing Tables view filtered by database and table name"></p>
 <ul>
 <li><strong>Optimizing Status</strong>: The current optimizing status of the table, including idle, pending, planning, minor, major, full, committing.
 <ul>
@@ -955,6 +966,7 @@ to see the summary when the process provides one.</p>
     <li><a href="#delete-table">Delete table</a></li>
     <li><a href="#explore-table-details">Explore table details</a>
       <ul>
+        <li><a href="#review-a-tables-optimizing-history">Review a table&rsquo;s optimizing history</a></li>
         <li><a href="#review-cleanup-and-profiling-history">Review cleanup and profiling history</a></li>
       </ul>
     </li>
