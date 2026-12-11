@@ -881,6 +881,20 @@ process ID, start time, type, status, duration, and finish time. Expand a row
 to see the summary when the process provides one.</p>
 <p><img src="../images/admin/table_cleanup_history.png" alt="Cleanup history showing an example snapshot expiration run"></p>
 <p><img src="../images/admin/table_profiling_history.png" alt="Profiling history showing an example automatic Iceberg tag creation run"></p>
+<h3 id="inspect-snapshot-history">Inspect snapshot history</h3>
+<p>In <strong>Tables</strong>, open an Iceberg table and select <strong>Snapshots</strong> to inspect its commit history. Open the selector at the top, switch between <strong>branches</strong> and <strong>tags</strong>, and choose an existing ref. The list updates to show snapshots reachable from that ref. The <strong>Operation</strong> dropdown filters to <strong>all</strong>, <strong>optimizing</strong>, or <strong>non-optimizing</strong> commits to separate self-optimizing commits from other commits.</p>
+<p>The history table includes:</p>
+<ul>
+<li><strong>Snapshot ID</strong>: unique identifier; click it to view the files added or removed in that snapshot.</li>
+<li><strong>Operation</strong>: type of commit, such as append or overwrite.</li>
+<li><strong>Records</strong>: total records reported in the snapshot summary, rather than records changed by this commit.</li>
+<li><strong>File Count</strong>: total number of data and delete files recorded for this snapshot.</li>
+<li><strong>Commit Time</strong>: when the snapshot was created.</li>
+</ul>
+<p>Click any snapshot ID to open a details view showing file-level changes: whether each file was added or removed, its name, partition, type, size, commit time, and path. Use the <strong>All</strong> breadcrumb to return to snapshot history. The selector resets to <strong>main</strong> and <strong>all</strong>; reapply the branch, tag, or operation filter if needed.</p>
+<p>Optionally, toggle the <strong>Charts</strong> control to plot cumulative records and file counts over time; the charts show the selected history.</p>
+<p><img src="../images/admin/table_snapshot_history.png" alt="Snapshots history list with branch selector and operation filter"></p>
+<p><img src="../images/admin/table_snapshot_details.png" alt="Snapshot details showing file changes for selected snapshot"></p>
 <h2 id="explore-self-optimizing-status">Explore self-optimizing status</h2>
 <p>Open <strong>Optimizing</strong> in the sidebar and select <strong>Tables</strong> to check the current
 optimizing status across tables. Filter by <strong>Optimizer Group</strong>, database or
@@ -968,6 +982,7 @@ details page.</p>
       <ul>
         <li><a href="#review-a-tables-optimizing-history">Review a table&rsquo;s optimizing history</a></li>
         <li><a href="#review-cleanup-and-profiling-history">Review cleanup and profiling history</a></li>
+        <li><a href="#inspect-snapshot-history">Inspect snapshot history</a></li>
       </ul>
     </li>
     <li><a href="#explore-self-optimizing-status">Explore self-optimizing status</a></li>
