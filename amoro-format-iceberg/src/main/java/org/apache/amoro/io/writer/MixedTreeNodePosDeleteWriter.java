@@ -37,9 +37,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Positional delete file writer for iceberg tables. Write to different delete file for every data
- * file. The output delete files are named with pattern:
- * {data_file_name}-delete-{delete_file_suffix}.
+ * Writes one position delete file per tree node with buffered deletes.
  *
  * @param <T> to indicate the record data type.
  */
@@ -101,7 +99,7 @@ public class MixedTreeNodePosDeleteWriter<T>
   }
 
   private SortedPosDeleteWriter<T> generatePosDelete(DataTreeNode treeNode) {
-    return new SortedPosDeleteWriter<>(
+    return SortedPosDeleteWriter.newPositionOnlyWriter(
         appenderFactory,
         new CommonOutputFileFactory(
             location, spec, format, fileIO, encryptionManager, 0, 0, transactionId),
