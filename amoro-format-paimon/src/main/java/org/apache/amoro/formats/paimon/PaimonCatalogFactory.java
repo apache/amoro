@@ -77,7 +77,10 @@ public class PaimonCatalogFactory implements FormatCatalogFactory {
         return new PaimonCatalog(catalog, name);
       }
     } else {
-      Catalog catalog = paimonCatalog(catalogProperties, metaStore.getConfiguration());
+      // Initialization checks the warehouse before callers can wrap catalog operations in doAs.
+      // In particular, ExternalCatalog.refresh may run on an unauthenticated HTTP thread.
+      Catalog catalog =
+          metaStore.doAs(() -> paimonCatalog(catalogProperties, metaStore.getConfiguration()));
       return new PaimonCatalog(catalog, name);
     }
   }
