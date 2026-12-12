@@ -307,7 +307,17 @@ public class DefaultTableService extends PersistentBase implements TableService 
     }
     initialized.complete(true);
     tableExplorerScheduler.scheduleAtFixedRate(
-        this::exploreTableRuntimes, 0, externalCatalogRefreshingInterval, TimeUnit.MILLISECONDS);
+        () -> {
+          try {
+            exploreTableRuntimes();
+          } catch (Throwable t) {
+            // An exception escaping a periodic task cancels all its later runs.
+            LOG.error("TableExplorer error when explore table runtimes, will retry later.", t);
+          }
+        },
+        0,
+        externalCatalogRefreshingInterval,
+        TimeUnit.MILLISECONDS);
 
     if (isMasterSlaveMode && haContainer != null && bucketAssignStore != null) {
       // In master-slave mode, start periodic sync for assigned bucket tables
