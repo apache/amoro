@@ -231,6 +231,13 @@ public class IcebergProcessFactory implements ProcessFactory {
       return Optional.empty();
     }
 
+    // Stamp the trigger time instead of the completion time. The scheduler wakes tables on a
+    // fixed-rate grid of one interval; stamping at completion time made every other wake-up miss
+    // the interval by the task duration, doubling the effective scheduling period.
+    tableRuntime.updateState(
+        DefaultTableRuntime.CLEANUP_STATE_KEY,
+        cleanUp -> cleanUp.setLastSnapshotsExpiringTime(System.currentTimeMillis()));
+
     return Optional.of(new SnapshotsExpiringProcess(tableRuntime, localEngine));
   }
 
@@ -245,6 +252,11 @@ public class IcebergProcessFactory implements ProcessFactory {
     if (System.currentTimeMillis() - lastExecuteTime < strategy.getTriggerInterval().toMillis()) {
       return Optional.empty();
     }
+
+    // Stamp the trigger time instead of the completion time, see triggerExpireSnapshot.
+    tableRuntime.updateState(
+        DefaultTableRuntime.CLEANUP_STATE_KEY,
+        cleanUp -> cleanUp.setLastOrphanFilesCleanTime(System.currentTimeMillis()));
 
     return Optional.of(new OrphanFilesCleaningProcess(tableRuntime, localEngine));
   }
@@ -264,6 +276,11 @@ public class IcebergProcessFactory implements ProcessFactory {
       return Optional.empty();
     }
 
+    // Stamp the trigger time instead of the completion time, see triggerExpireSnapshot.
+    tableRuntime.updateState(
+        DefaultTableRuntime.CLEANUP_STATE_KEY,
+        cleanUp -> cleanUp.setLastDanglingDeleteFilesCleanTime(System.currentTimeMillis()));
+
     return Optional.of(new DanglingDeleteFilesCleaningProcess(tableRuntime, localEngine));
   }
 
@@ -279,6 +296,11 @@ public class IcebergProcessFactory implements ProcessFactory {
     if (System.currentTimeMillis() - lastExecuteTime < strategy.getTriggerInterval().toMillis()) {
       return Optional.empty();
     }
+
+    // Stamp the trigger time instead of the completion time, see triggerExpireSnapshot.
+    tableRuntime.updateState(
+        DefaultTableRuntime.CLEANUP_STATE_KEY,
+        cleanUp -> cleanUp.setLastDataExpiringTime(System.currentTimeMillis()));
 
     return Optional.of(new DataExpiringProcess(tableRuntime, localEngine));
   }

@@ -27,7 +27,6 @@ import org.apache.amoro.process.ExecuteEngine;
 import org.apache.amoro.process.LocalProcess;
 import org.apache.amoro.process.TableProcess;
 import org.apache.amoro.server.optimizing.maintainer.TableMaintainerFactory;
-import org.apache.amoro.server.table.DefaultTableRuntime;
 import org.apache.amoro.shade.guava32.com.google.common.collect.Maps;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -56,9 +55,6 @@ public class OrphanFilesCleaningProcess extends TableProcess implements LocalPro
       AmoroTable<?> amoroTable = tableRuntime.loadTable();
       TableMaintainer tableMaintainer = TableMaintainerFactory.create(amoroTable, tableRuntime);
       summary = tableMaintainer.cleanOrphanFiles();
-      tableRuntime.updateState(
-          DefaultTableRuntime.CLEANUP_STATE_KEY,
-          cleanUp -> cleanUp.setLastOrphanFilesCleanTime(System.currentTimeMillis()));
     } catch (Throwable t) {
       LOG.error("Failed to clean orphan files for table {}", tableRuntime.getTableIdentifier(), t);
       throw new RuntimeException(t);
