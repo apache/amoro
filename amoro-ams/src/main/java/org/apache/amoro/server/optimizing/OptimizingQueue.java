@@ -433,10 +433,15 @@ public class OptimizingQueue extends PersistentBase {
               maxInputSizePerThread());
       if (planner.isNecessary()) {
         return new TableOptimizingProcess(planner, tableRuntime);
-      } else {
-        tableRuntime.completeEmptyProcess();
-        return null;
       }
+      // A concurrent refresh can disable optimizing before the planner reads its config.
+      if (tableRuntime.getOptimizingConfig().isEnabled()) {
+        tableRuntime.completeEmptyProcess();
+      } else {
+        tableRuntime.planFailed();
+        tableRuntime.resetDisabledPending();
+      }
+      return null;
     } catch (UnsupportedTableException e) {
       tableRuntime.suspendUnsupportedOptimizing();
       LOG.warn("Skipping automatic optimizing: {}", e.getMessage());

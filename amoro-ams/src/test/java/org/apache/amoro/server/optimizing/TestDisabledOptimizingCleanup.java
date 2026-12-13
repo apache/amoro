@@ -24,9 +24,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 import org.apache.amoro.ServerTableIdentifier;
 import org.apache.amoro.TableFormat;
@@ -66,6 +70,7 @@ import java.sql.SQLException;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
@@ -240,7 +245,10 @@ class TestDisabledOptimizingCleanup extends PersistentBase {
     disableOptimizing(runtime);
     queue.refreshTable(runtime);
 
+    clearInvocations(catalogManager);
     planning.get().run();
+
+    verify(catalogManager, never()).loadTable(any());
 
     assertAll(
         () -> assertEquals(OptimizingStatus.IDLE, runtime.getOptimizingStatus()),
@@ -270,13 +278,67 @@ class TestDisabledOptimizingCleanup extends PersistentBase {
   }
 
   @Test
+  void testEmptyPlanAdvancesSnapshotWhileEnabled() throws Exception {
+    DefaultTableRuntime runtime = createRuntime("enabled_empty_plan");
+    UnkeyedTable table = (UnkeyedTable) runtime.loadTable().originalTable();
+    table
+        .updateProperties()
+        .set(TableProperties.SELF_OPTIMIZING_MINOR_TRIGGER_FILE_CNT, "3")
+        .set(TableProperties.SELF_OPTIMIZING_MINOR_TRIGGER_INTERVAL, "-1")
+        .commit();
+    queue = createQueue(runtime);
+
+    assertNull(queue.pollTask(thread(1), 0));
+
+    assertEquals(OptimizingStatus.IDLE, runtime.getOptimizingStatus());
+    assertEquals(
+        runtime.getCurrentSnapshotId(), restoreRuntime(runtime).getLastOptimizedSnapshotId());
+  }
+
+  @Test
+  void testDisableBeforePlannerCreationPreservesSnapshot() throws Exception {
+    DefaultTableRuntime runtime = createRuntime("disable_before_planner_creation");
+    long lastOptimizedSnapshotId = runtime.getLastOptimizedSnapshotId();
+    AtomicBoolean disableOnPlanning = new AtomicBoolean(true);
+    queue =
+        new OptimizingQueue(
+            catalogManager,
+            new ResourceGroup.Builder("default", "local").build(),
+            group -> {
+              // Quota is read after the enabled check and before the planner reads its config.
+              if (runtime.getOptimizingStatus() == OptimizingStatus.PLANNING
+                  && disableOnPlanning.getAndSet(false)) {
+                disableOptimizing(runtime);
+              }
+              return 1;
+            },
+            Runnable::run,
+            Collections.singletonList(runtime),
+            1);
+
+    assertNull(queue.pollTask(thread(1), 0));
+    assertFalse(runtime.getOptimizingConfig().isEnabled());
+    assertEquals(OptimizingStatus.IDLE, runtime.getOptimizingStatus());
+    assertEquals(lastOptimizedSnapshotId, restoreRuntime(runtime).getLastOptimizedSnapshotId());
+    assertReenabledTableCanBeScheduled(runtime);
+  }
+
+  @Test
   void testReenabledTableCanBeEvaluatedAndScheduledAgain() throws Exception {
     DefaultTableRuntime runtime = createRuntime("reenable_pending");
     disableOptimizing(runtime);
     queue = createQueue(runtime);
     assertEquals(OptimizingStatus.IDLE, runtime.getOptimizingStatus());
+    assertReenabledTableCanBeScheduled(runtime);
+  }
+
+  private void assertReenabledTableCanBeScheduled(DefaultTableRuntime runtime) {
     UnkeyedTable table = (UnkeyedTable) runtime.loadTable().originalTable();
-    table.updateProperties().set("self-optimizing.enabled", "true").commit();
+    table
+        .updateProperties()
+        .set("self-optimizing.enabled", "true")
+        .set(TableProperties.SELF_OPTIMIZING_MIN_PLAN_INTERVAL, "0")
+        .commit();
     TableService service = mock(TableService.class);
     doReturn(runtime.loadTable()).when(service).loadTable(runtime.getTableIdentifier());
     TableRuntimeRefreshExecutor executor = new TableRuntimeRefreshExecutor(service, 1, 60000, 1);
