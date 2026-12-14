@@ -788,6 +788,41 @@ metastore.</p>
 <p>To change the catalog&rsquo;s default optimizer group, choose an existing group in
 <strong>Optimizer Group</strong>. Click <strong>Save</strong> to apply the change. Click <strong>Cancel</strong> to
 discard unsaved changes and return to the saved configuration.</p>
+<h3 id="select-tables-for-a-table-filter">Select tables for a table filter</h3>
+<p>When editing an existing catalog, add a property whose key is exactly
+<code>table-filter</code>. Click the selected-table count below its value to open the table
+selector.</p>
+<ul>
+<li>Search for a database on the left, then select its tables on the right.</li>
+<li>Tables and saved-filter matches are loaded only for the selected database.
+Returning to a database reuses its loaded results until the selector is closed.
+Opening the selector again refreshes them; unvisited databases are not scanned.</li>
+<li>Both lists can be searched. <strong>Select all visible tables</strong> selects or deselects
+editable tables in the current database&rsquo;s search results only.</li>
+<li>Switch databases to select or deselect tables across multiple databases before
+clicking <strong>Confirm</strong>. Selections are retained while switching databases.</li>
+<li><strong>Confirm</strong> updates the property text; click <strong>Save</strong> on the catalog page to
+persist it. <strong>Cancel</strong> in the selector leaves the property text unchanged.</li>
+</ul>
+<p>Existing exact rules such as <code>(analytics\.events)|(other\.users)</code> are recognized
+and can be removed individually. Newly selected table names are escaped as exact
+Java regular expressions and deduplicated. Existing custom regular expressions
+are preserved. Tables matched by a saved custom expression, for example
+<code>analytics\.events_.*</code>, appear checked and disabled; edit the expression itself
+to change that coverage. The selector uses server-side Java regex matching, not
+JavaScript regex matching.</p>
+<p>The selector lists catalog databases and tables without applying
+<code>database-filter</code> or <code>table-filter</code>; it still uses the catalog&rsquo;s configured
+credentials and selected table formats. This does not change the filters used
+by normal catalog operations. The selector is available after a catalog has
+been created. When creating a new catalog, enter the filter as text.</p>
+<p>Matching of custom expressions currently uses the saved catalog property.
+After editing a custom expression as text, save the catalog before reopening
+the selector to refresh its matched-table state. The selected-table count and
+database badges count explicit exact-table rules only, including rules in
+databases that have not been opened. Custom-expression matches are checked and
+disabled when their database is loaded, but are not included in these counts;
+counting them globally would require scanning the entire catalog.</p>
 <h2 id="delete-catalog">Delete catalog</h2>
 <ol>
 <li>Open <strong>Catalogs</strong> in the AMS dashboard and select a catalog from <strong>Catalog List</strong>.</li>
@@ -837,7 +872,11 @@ discard unsaved changes and return to the saved configuration.</p>
         <li><a href="#nessies-rest-catalog">Nessie&rsquo;s REST Catalog</a></li>
       </ul>
     </li>
-    <li><a href="#edit-a-catalog">Edit a catalog</a></li>
+    <li><a href="#edit-a-catalog">Edit a catalog</a>
+      <ul>
+        <li><a href="#select-tables-for-a-table-filter">Select tables for a table filter</a></li>
+      </ul>
+    </li>
     <li><a href="#delete-catalog">Delete catalog</a></li>
   </ul>
 </nav>
