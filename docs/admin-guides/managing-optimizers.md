@@ -195,7 +195,7 @@ Spark container support the following properties:
 | export.JAVA_HOME        | false    | N/A           | Java runtime location                                                                                                                                                                                                                                                                |
 | export.HADOOP_CONF_DIR  | false    | N/A           | Direction which holds the configuration files for the hadoop cluster (including hdfs-site.xml, core-site.xml, yarn-site.xml ). If the hadoop cluster has kerberos authentication enabled, you need to prepare an additional krb5.conf and a keytab file for the user to submit tasks |
 | export.JVM_ARGS         | false    | N/A           | You can configure spark to run additional configuration parameters, here is an example of configuring krb5.conf, specify the address of krb5.conf to be used by Spark when committing via `-Djava.security.krb5.conf=/opt/krb5.conf`                                                 |
-| export.HADOOP_USER_NAME | false    | N/A           | The username used to submit tasks to yarn, used for simple authentication                                                                                                                                                                                                            |
+| export.HADOOP_USER_NAME | false    | N/A           | A non-blank value is exported as `HADOOP_USER_NAME` and passed as `--proxy-user`. If omitted, `--proxy-user` defaults to `hadoop`. Set it to `""` to omit `--proxy-user` and unset `HADOOP_USER_NAME` for submission. |
 | export.SPARK_CONF_DIR   | false    | N/A           | The directory where spark_conf.yaml is located                                                                                                                                                                                                                                       |
 | spark-conf.\<key\>      | false    | N/A           | [Spark Configuration Options](https://spark.apache.org/docs/latest/configuration.html) will be passed to cli by `-conf key=value`,                                                                                                                                                   |
 
@@ -211,6 +211,11 @@ The spark optimizer may fail due to class conflicts sometimes, you can try to fi
 * Set `spark-conf.spark.driver.userClassPathFirst` to `true`.
 * Set `spark-conf.spark.executor.userClassPathFirst` to `true`.
 {{< /hint >}}
+
+To submit without impersonation, set `export.HADOOP_USER_NAME: ""` in the Spark
+container properties. Amoro omits `--proxy-user` and unsets `HADOOP_USER_NAME`
+for `spark-submit`, even if AMS inherited it. Hadoop then uses its normal login
+rules. For Kerberos, the submitter still needs valid credentials for the target cluster.
 
 An example for yarn client mode:
 
@@ -252,6 +257,25 @@ containers:
       spark-conf.spark.kubernetes.authenticate.driver.serviceAccountName: <spark-sa>          # Service account that is used within kubernetes cluster
 ```
 
+
+#### Spark optimizer application name
+
+Set `spark-conf.spark.app.name` in the Spark container or optimizer group
+to set the Spark application name. A group setting overrides the container setting.
+Without an override, AMS submits as `amoro-spark-optimizer-<resource-id>` on
+both YARN and Kubernetes. The Spark driver uses the submitted name. Custom names
+for Kubernetes must follow
+[Spark's Kubernetes naming rules](https://spark.apache.org/docs/latest/running-on-kubernetes.html).
+This setting does not override the driver pod name assigned by AMS.
+
+The default name is unchanged in YARN client mode. In YARN cluster mode, the
+default was `Amoro-spark-optimizer-<group>-<resource-id>` and now omits the group
+name. To include the group name in YARN, set `spark-conf.spark.app.name` on the
+optimizer group to a name such as `amoro-spark-optimizer-spark-group`.
+
+For optimizers launched outside AMS, use Spark's `spark-submit --name <application-name>`
+as shown in the external optimizer example below. If no application name is configured,
+Spark uses the main class name for this submission.
 
 ### External container
 
@@ -420,8 +444,9 @@ Or you can submit optimizer in your own Spark task development platform or local
 
 ```shell
 ./bin/spark-submit --master yarn --deploy-mode cluster \
+ --name amoro-spark-optimizer-spark-group \
  --conf "spark.driver.cores=1" \
- --conf "spark.driver.memory=g" \
+ --conf "spark.driver.memory=1g" \
  --conf "spark.executor.cores=1" \
  --conf "spark.executor.memory=2g" \
  --class org.apache.amoro.optimizer.spark.SparkOptimizer \
