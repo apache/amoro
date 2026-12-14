@@ -22,7 +22,6 @@ import org.apache.amoro.OptimizerProperties;
 import org.apache.amoro.resource.Resource;
 import org.apache.amoro.server.utils.FlinkClientUtil;
 import org.apache.amoro.shade.guava32.com.google.common.annotations.VisibleForTesting;
-import org.apache.amoro.shade.guava32.com.google.common.base.Function;
 import org.apache.amoro.shade.guava32.com.google.common.base.Joiner;
 import org.apache.amoro.shade.guava32.com.google.common.base.Preconditions;
 import org.apache.amoro.shade.guava32.com.google.common.base.Supplier;
@@ -56,11 +55,9 @@ import org.apache.hadoop.yarn.api.records.YarnApplicationState;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -104,23 +101,11 @@ public class FlinkOptimizerContainer extends AbstractOptimizerContainer {
   public static final String KUBERNETES_CLUSTER_ID_PROPERTY = "kubernetes-cluster-id";
   public static final String SESSION_CLUSTER_JOB_ID = "session-cluster-job-id";
 
-  private static final Pattern APPLICATION_ID_PATTERN =
-      Pattern.compile("(.*)application_(\\d+)_(\\d+)");
   private static final Pattern FLINK_JOB_ID_PATTERN = Pattern.compile("[0-9a-fA-F]{32}");
   private static final Pattern YARN_REPORT_FIELD =
       Pattern.compile("(Application-Id|Application-Name|State|Diagnostics)\\s*:\\s*(.*)");
   private static final int YARN_REPORT_HEADER_BYTES = 64 * 1024;
-  private static final int MAX_READ_APP_ID_TIME = 600000; // 10 min
   private static final long FLINK_CLIENT_TIMEOUT_SECOND_DEFAULT = 30; // 30s
-
-  private static final Function<String, String> yarnApplicationIdReader =
-      readLine -> {
-        Matcher matcher = APPLICATION_ID_PATTERN.matcher(readLine);
-        if (matcher.matches()) {
-          return String.format("application_%s_%s", matcher.group(2), matcher.group(3));
-        }
-        return null;
-      };
 
   private final Supplier<ExecutorService> clientExecutorServiceSupplier =
       Suppliers.memoize(
@@ -175,6 +160,9 @@ public class FlinkOptimizerContainer extends AbstractOptimizerContainer {
 
   @Override
   protected Map<String, String> doScaleOut(Resource resource) {
+    if (target == Target.YARN_PER_JOB || target == Target.YARN_APPLICATION) {
+      resource.getProperties().remove(YARN_APPLICATION_ID_PROPERTY);
+    }
     if (target.runByFlinkRestClient()) {
       try {
         Configuration configuration =
@@ -191,20 +179,29 @@ public class FlinkOptimizerContainer extends AbstractOptimizerContainer {
       }
     } else {
       String startUpArgs = this.buildOptimizerStartupArgsString(resource);
-      Runtime runtime = Runtime.getRuntime();
       try {
         String exportCmd = String.join(" && ", exportSystemProperties());
         String startUpCmd = String.format("%s && %s", exportCmd, startUpArgs);
         String[] cmd = {"/bin/sh", "-c", startUpCmd};
         LOG.info("Starting flink optimizer using command : {}", startUpCmd);
-        Process exec = runtime.exec(cmd);
+        ProcessBuilder processBuilder = new ProcessBuilder(cmd);
+        if (target == Target.YARN_PER_JOB || target == Target.YARN_APPLICATION) {
+          processBuilder.redirectErrorStream(true);
+        }
+        Process exec = processBuilder.start();
         Map<String, String> startUpStatesMap = Maps.newHashMap();
         switch (target) {
           case YARN_PER_JOB:
           case YARN_APPLICATION:
-            String applicationId = fetchCommandOutput(exec, yarnApplicationIdReader);
+            String applicationId =
+                YarnApplicationIdReader.read(
+                    exec, YarnApplicationIdReader.Engine.FLINK, line -> LOG.info("{}", line));
             if (applicationId != null) {
               startUpStatesMap.put(YARN_APPLICATION_ID_PROPERTY, applicationId);
+            } else {
+              LOG.warn(
+                  "Unable to confirm Flink YARN application ID from submission output; "
+                      + "startup state remains unknown.");
             }
             break;
           case KUBERNETES_APPLICATION:
@@ -364,29 +361,6 @@ public class FlinkOptimizerContainer extends AbstractOptimizerContainer {
     }
 
     return MemorySize.parse(memoryStr).getMebiBytes();
-  }
-
-  private <T> T fetchCommandOutput(Process exec, Function<String, T> commandReader) {
-    T value = null;
-    try (InputStreamReader inputStreamReader = new InputStreamReader(exec.getInputStream())) {
-      try (BufferedReader bufferedReader = new BufferedReader(inputStreamReader)) {
-        long startTime = System.currentTimeMillis();
-        while (System.currentTimeMillis() - startTime < MAX_READ_APP_ID_TIME) {
-          String readLine = bufferedReader.readLine();
-          if (readLine == null) {
-            break;
-          }
-          LOG.info("{}", readLine);
-          if ((value = commandReader.apply(readLine)) != null) {
-            break;
-          }
-        }
-        return value;
-      }
-    } catch (IOException e) {
-      LOG.error("Read application id from output failed", e);
-      return null;
-    }
   }
 
   @Override
