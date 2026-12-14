@@ -108,6 +108,17 @@ public class TestDateTimeExpressionEvaluator {
   }
 
   @Test
+  public void testPluralIntervalUnits() throws Exception {
+    assertInterval("interval '2' years", Period.ofYears(2));
+    assertInterval("interval '2' months", Period.ofMonths(2));
+    assertInterval("interval '2' weeks", Period.ofWeeks(2));
+    assertInterval("interval 3 days", Period.ofDays(3));
+    assertInterval("interval '3 hours'", Duration.ofHours(3));
+    assertInterval("interval 3 minutes", Duration.ofMinutes(3));
+    assertInterval("interval 3 seconds", Duration.ofSeconds(3));
+  }
+
+  @Test
   public void testAtTimeZone() throws Exception {
     DateTimeExpressionEvaluator evaluator = at("2026-09-29T20:00:00Z");
     ZoneId seoul = ZoneId.of("Asia/Seoul");

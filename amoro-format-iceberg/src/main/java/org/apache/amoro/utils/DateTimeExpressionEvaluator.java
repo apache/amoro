@@ -123,18 +123,25 @@ class DateTimeExpressionEvaluator {
 
     switch (unit.toUpperCase(Locale.ROOT)) {
       case "YEAR":
+      case "YEARS":
         return Period.ofYears(Math.toIntExact(value));
       case "MONTH":
+      case "MONTHS":
         return Period.ofMonths(Math.toIntExact(value));
       case "WEEK":
+      case "WEEKS":
         return Period.ofWeeks(Math.toIntExact(value));
       case "DAY":
+      case "DAYS":
         return Period.ofDays(Math.toIntExact(value));
       case "HOUR":
+      case "HOURS":
         return Duration.ofHours(value);
       case "MINUTE":
+      case "MINUTES":
         return Duration.ofMinutes(value);
       case "SECOND":
+      case "SECONDS":
         return Duration.ofSeconds(value);
       default:
         throw new UnsupportedOperationException("Unsupported interval type: " + unit);
