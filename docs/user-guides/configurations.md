@@ -73,9 +73,9 @@ Self-optimizing configurations are applicable to both Iceberg Format and Mixed s
 
 The filter can also use time functions. It selects whole partitions, so put the condition on a partition column and leave out the partitions still being written:
 
-- `CURRENT_DATE`, `CURRENT_TIME` (AMS time zone) and `CURRENT_TIMESTAMP` with `INTERVAL`, e.g. `event_time < CURRENT_TIMESTAMP - INTERVAL '1' DAY` for `days(event_time)` partitions
-- `CURRENT_TIMESTAMP AT TIME ZONE '<zone>'` for the wall-clock time of a zone, e.g. `dt < CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul' - INTERVAL '1' DAY` for a DATE partition `dt`. A timestamp column without time zone is compared as wall-clock time, UTC unless AT TIME ZONE is given
-- `DATE_FORMAT(expression, pattern)` with a Java DateTimeFormatter pattern for string partitions, e.g. `dt < DATE_FORMAT(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul' - INTERVAL '1' DAY, 'yyyyMMdd')`
+- `CURRENT_DATE`, `CURRENT_TIME` (AMS time zone) and `CURRENT_TIMESTAMP` with `INTERVAL`, e.g. `event_time < CURRENT_TIMESTAMP - INTERVAL '1' DAY`. `CURRENT_TIMESTAMP` is an instant: a timestamp column with time zone is compared by instant, and a timestamp column without time zone is read as UTC.
+- `CURRENT_TIMESTAMP AT TIME ZONE '<zone>'` is the wall-clock time of `<zone>`, e.g. `dt < CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul' - INTERVAL '1' DAY` for a DATE partition `dt`. Use it when a timestamp column without time zone stores local time: its stored value is compared with the wall-clock time as is. It can not be compared with a timestamp column with time zone.
+- `DATE_FORMAT(expression, pattern)` with a Java DateTimeFormatter pattern for string partitions, e.g. `dt < DATE_FORMAT(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul' - INTERVAL '1' DAY, 'yyyyMMdd')`. `INTERVAL` arithmetic follows the daylight saving rules of `<zone>` when `AT TIME ZONE` is given.
 
 ## Data-cleaning configuratio
 Data-cleaning configurations are applicable to both Iceberg Format and Mixed streaming Format.
