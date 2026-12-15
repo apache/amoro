@@ -18,20 +18,58 @@
 
 package org.apache.amoro.formats.iceberg.maintainer;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import org.apache.amoro.config.DataExpirationConfig;
 import org.apache.amoro.io.AuthenticatedFileIO;
 import org.apache.amoro.maintainer.TableMaintainerContext;
 import org.apache.amoro.table.TableIdentifier;
 import org.apache.amoro.utils.IcebergThreadPools;
+import org.apache.hadoop.conf.Configuration;
+import org.apache.iceberg.DataFile;
 import org.apache.iceberg.ExpireSnapshots;
+import org.apache.iceberg.FileFormat;
+import org.apache.iceberg.PartitionSpec;
+import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.TableProperties;
+import org.apache.iceberg.data.GenericAppenderFactory;
+import org.apache.iceberg.data.GenericRecord;
+import org.apache.iceberg.data.IcebergGenerics;
+import org.apache.iceberg.data.Record;
+import org.apache.iceberg.deletes.PositionDelete;
+import org.apache.iceberg.deletes.PositionDeleteWriter;
+import org.apache.iceberg.encryption.EncryptedFiles;
+import org.apache.iceberg.encryption.EncryptedOutputFile;
+import org.apache.iceberg.encryption.EncryptionKeyMetadata;
+import org.apache.iceberg.hadoop.HadoopTables;
+import org.apache.iceberg.io.CloseableIterable;
+import org.apache.iceberg.io.DataWriter;
+import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.UUID;
 
 class TestIcebergTableMaintainer {
+
+  private static final Schema SCHEMA =
+      new Schema(
+          Types.NestedField.required(1, "id", Types.IntegerType.get()),
+          Types.NestedField.required(2, "ts", Types.LongType.get()));
+
+  @TempDir private Path tempDir;
 
   @Test
   void testExpireSnapshotsUsesMaintenancePool() {
@@ -58,5 +96,104 @@ class TestIcebergTableMaintainer {
 
     verify(expireSnapshots).planWith(IcebergThreadPools.getMaintenanceExecutor());
     verify(expireSnapshots).commit();
+  }
+
+  @Test
+  void testFileLevelExpirationKeepsDeleteFileOfRetainedDataFile() throws IOException {
+    Table table = createTable();
+    DataFile retained = appendDataFile(table, record(1, 100L), record(2, 9000L));
+    deletePosition(table, retained, 1);
+    appendDataFile(table, record(3, 200L));
+    assertEquals(Arrays.asList(1, 3), readIds(table));
+
+    expireFilesOlderThan(table, 1001L);
+
+    assertEquals(Collections.singletonList(1), readIds(table));
+  }
+
+  @Test
+  void testFileLevelExpirationKeepsDeleteFileWhenNoDataFileIsExpired() throws IOException {
+    Table table = createTable();
+    DataFile retained = appendDataFile(table, record(1, 100L), record(2, 9000L));
+    deletePosition(table, retained, 1);
+    appendDataFile(table, record(3, 200L), record(4, 9000L));
+    assertEquals(Arrays.asList(1, 3, 4), readIds(table));
+
+    expireFilesOlderThan(table, 1001L);
+
+    assertEquals(Arrays.asList(1, 3, 4), readIds(table));
+  }
+
+  private Table createTable() {
+    return new HadoopTables(new Configuration())
+        .create(
+            SCHEMA,
+            PartitionSpec.unpartitioned(),
+            Collections.singletonMap(TableProperties.FORMAT_VERSION, "2"),
+            tempDir.resolve("table").toString());
+  }
+
+  private static Record record(int id, long ts) {
+    Record record = GenericRecord.create(SCHEMA);
+    record.setField("id", id);
+    record.setField("ts", ts);
+    return record;
+  }
+
+  private static EncryptedOutputFile newOutputFile(Table table) {
+    return EncryptedFiles.encryptedOutput(
+        table
+            .io()
+            .newOutputFile(
+                table.locationProvider().newDataLocation(UUID.randomUUID() + ".parquet")),
+        EncryptionKeyMetadata.EMPTY);
+  }
+
+  private static DataFile appendDataFile(Table table, Record... records) throws IOException {
+    DataWriter<Record> writer =
+        new GenericAppenderFactory(SCHEMA)
+            .newDataWriter(newOutputFile(table), FileFormat.PARQUET, null);
+    try (DataWriter<Record> closeable = writer) {
+      closeable.write(Arrays.asList(records));
+    }
+    DataFile dataFile = writer.toDataFile();
+    table.newAppend().appendFile(dataFile).commit();
+    return dataFile;
+  }
+
+  private static void deletePosition(Table table, DataFile dataFile, long position)
+      throws IOException {
+    PositionDeleteWriter<Record> writer =
+        new GenericAppenderFactory(SCHEMA)
+            .newPosDeleteWriter(newOutputFile(table), FileFormat.PARQUET, null);
+    try (PositionDeleteWriter<Record> closeable = writer) {
+      closeable.write(PositionDelete.<Record>create().set(dataFile.path(), position, null));
+    }
+    table.newRowDelta().addDeletes(writer.toDeleteFile()).commit();
+  }
+
+  private static void expireFilesOlderThan(Table table, long timestampMillis) {
+    DataExpirationConfig config =
+        new DataExpirationConfig()
+            .setExpirationField("ts")
+            .setExpirationLevel(DataExpirationConfig.ExpireLevel.FILE)
+            .setRetentionTime(0L)
+            .setDateTimePattern("yyyy-MM-dd")
+            .setNumberDateFormat("TIMESTAMP_MS");
+    new IcebergTableMaintainer(
+            table,
+            TableIdentifier.of("test_catalog", "test_database", "test_table"),
+            mock(TableMaintainerContext.class))
+        .expireDataFrom(config, Instant.ofEpochMilli(timestampMillis));
+    table.refresh();
+  }
+
+  private static List<Integer> readIds(Table table) throws IOException {
+    List<Integer> ids = new ArrayList<>();
+    try (CloseableIterable<Record> records = IcebergGenerics.read(table).build()) {
+      records.forEach(record -> ids.add((Integer) record.getField("id")));
+    }
+    Collections.sort(ids);
+    return ids;
   }
 }
