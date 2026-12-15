@@ -805,7 +805,7 @@ modified through <a href="../using-tables/#modify-table">Alter Table</a> operati
 			<tr>
 					<td>self-optimizing.filter</td>
 					<td>NULL</td>
-					<td>Filter conditions for self-optimizing, using SQL conditional expressions, without supporting any functions. For the timestamp column condition, the ISO date-time formatter must be used. For example: op_time &gt; &lsquo;2007-12-03T10:15:30&rsquo;.</td>
+					<td>Filter conditions for self-optimizing, using SQL conditional expressions, see below for the time functions. For the timestamp column condition, the ISO date-time formatter must be used. For example: op_time &gt; &lsquo;2007-12-03T10:15:30&rsquo;.</td>
 			</tr>
 			<tr>
 					<td>self-optimizing.refresh-table.adaptive.max-interval-ms</td>
@@ -829,6 +829,12 @@ modified through <a href="../using-tables/#modify-table">Alter Table</a> operati
 			</tr>
 	</tbody>
 </table>
+<p>The filter can also use time functions. It selects whole partitions, so put the condition on a partition column and leave out the partitions still being written:</p>
+<ul>
+<li><code>CURRENT_DATE</code>, <code>CURRENT_TIME</code> (AMS time zone) and <code>CURRENT_TIMESTAMP</code> with <code>INTERVAL</code>, e.g. <code>event_time &lt; CURRENT_TIMESTAMP - INTERVAL '1' DAY</code>. <code>CURRENT_TIMESTAMP</code> is an instant: a timestamp column with time zone is compared by instant, and a timestamp column without time zone is read as UTC.</li>
+<li><code>CURRENT_TIMESTAMP AT TIME ZONE '&lt;zone&gt;'</code> is the wall-clock time of <code>&lt;zone&gt;</code>, e.g. <code>dt &lt; CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul' - INTERVAL '1' DAY</code> for a DATE partition <code>dt</code>. Use it when a timestamp column without time zone stores local time: its stored value is compared with the wall-clock time as is. It can not be compared with a timestamp column with time zone.</li>
+<li><code>DATE_FORMAT(expression, pattern)</code> with a Java DateTimeFormatter pattern for string partitions, e.g. <code>dt &lt; DATE_FORMAT(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul' - INTERVAL '1' DAY, 'yyyyMMdd')</code>. <code>INTERVAL</code> arithmetic follows the daylight saving rules of <code>&lt;zone&gt;</code> when <code>AT TIME ZONE</code> is given.</li>
+</ul>
 <h2 id="data-cleaning-configuratio">Data-cleaning configuratio</h2>
 <p>Data-cleaning configurations are applicable to both Iceberg Format and Mixed streaming Format.</p>
 <table>
