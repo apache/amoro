@@ -754,19 +754,7 @@ public class OptimizingQueue extends PersistentBase {
     private void acceptResult(TaskRuntime<?> taskRuntime) {
       lock.lock();
       try {
-        optimizingTasksMap.compute(
-            tableRuntime.getTableIdentifier(),
-            (k, v) -> {
-              if (v == null) {
-                return null;
-              }
-              if (v.get() > 0) {
-                v.decrementAndGet();
-              }
-              // Remove the entry at zero instead of leaving an empty counter behind:
-              // every table with a polled task would otherwise occupy a slot forever.
-              return v.get() > 0 ? v : null;
-            });
+        releaseTaskQuota();
         try {
           tableRuntime.addTaskQuota(taskRuntime.getCurrentQuota());
         } catch (Throwable throwable) {
@@ -825,10 +813,34 @@ public class OptimizingQueue extends PersistentBase {
       }
     }
 
+    /** Releases the slot that {@link #poll} took for a task of this table. */
+    private void releaseTaskQuota() {
+      optimizingTasksMap.compute(
+          tableRuntime.getTableIdentifier(),
+          (k, v) -> {
+            if (v == null) {
+              return null;
+            }
+            if (v.get() > 0) {
+              v.decrementAndGet();
+            }
+            // Remove the entry at zero instead of leaving an empty counter behind:
+            // every table with a polled task would otherwise occupy a slot forever.
+            return v.get() > 0 ? v : null;
+          });
+    }
+
     private void resetTask(TaskRuntime<RewriteStageTask> taskRuntime) {
       lock.lock();
       try {
+        // A SCHEDULED or ACKED task still holds the slot taken when it was polled, and resetting
+        // does not complete its future, so acceptResult will not release it. A FAILED task has
+        // already released its slot in acceptResult.
+        Status previousStatus = taskRuntime.getStatus();
         taskRuntime.reset();
+        if (previousStatus == Status.SCHEDULED || previousStatus == Status.ACKED) {
+          releaseTaskQuota();
+        }
         taskQueue.add(taskRuntime);
       } finally {
         lock.unlock();

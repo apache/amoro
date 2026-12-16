@@ -331,6 +331,42 @@ public class TestOptimizingQueue extends AMSTableTestBase {
   }
 
   @Test
+  public void testRetryPolledTaskReleasesQuota() throws Exception {
+    DefaultTableRuntime tableRuntime = initTableWithPartitionedFiles();
+    OptimizingQueue queue =
+        new OptimizingQueue(
+            CATALOG_MANAGER,
+            testResourceGroup(),
+            resourceGroup -> 2,
+            planExecutor,
+            Collections.singletonList(tableRuntime),
+            1);
+
+    // A SCHEDULED task is handed back, e.g. because its optimizer expired before acking it.
+    TaskRuntime<?> task = queue.pollTask(optimizerThread, MAX_POLLING_TIME, false);
+    Assert.assertNotNull(task);
+    queue.retryTask(task);
+    Assert.assertEquals(TaskRuntime.Status.PLANNED, task.getStatus());
+    TaskRuntime<?> repolled = queue.pollTask(optimizerThread2, MAX_POLLING_TIME, false);
+    Assert.assertNotNull("the reset task must not keep holding the table quota", repolled);
+
+    // An ACKED task is handed back, e.g. because its execution timed out.
+    queue.ackTask(repolled.getTaskId(), optimizerThread2);
+    queue.retryTask(repolled);
+    Assert.assertEquals(TaskRuntime.Status.PLANNED, repolled.getStatus());
+    TaskRuntime<?> repolledAgain = queue.pollTask(optimizerThread, MAX_POLLING_TIME, false);
+    Assert.assertNotNull("the reset task must not keep holding the table quota", repolledAgain);
+
+    queue.ackTask(repolledAgain.getTaskId(), optimizerThread);
+    queue.completeTask(
+        optimizerThread,
+        buildOptimizingTaskResult(repolledAgain.getTaskId(), optimizerThread.getThreadId()));
+    // The counter of in-flight tasks is removed once it drops to zero.
+    Assert.assertEquals(0, readOptimizingTasksMapSize(queue));
+    queue.dispose();
+  }
+
+  @Test
   public void testPollTaskWithOverQuotaEnabled() {
     DefaultTableRuntime tableRuntime = initTableWithPartitionedFiles();
     OptimizingQueue queue =
