@@ -30,6 +30,7 @@ import org.apache.amoro.table.MixedTable;
 import org.apache.amoro.table.TableSnapshot;
 import org.apache.iceberg.ContentFile;
 import org.apache.iceberg.DataFile;
+import org.apache.iceberg.SnapshotSummary;
 import org.apache.iceberg.StructLike;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.Expressions;
@@ -93,9 +94,9 @@ public class IcebergOptimizingPlanner extends AbstractOptimizingPlanner {
 
   @Override
   protected List<RewriteStageTask> retainSharedDeleteFiles(List<RewriteStageTask> plannedTasks) {
-    boolean removesDeleteFiles =
-        plannedTasks.stream().anyMatch(task -> task.getInput().rewrittenDeleteFiles().length > 0);
-    if (!removesDeleteFiles || !mayShareDeleteFilesOutsidePlan()) {
+    // Do not rely on the deletes of the planned tasks to skip this. The scan filter also prunes
+    // delete files, so a planned data file can have deletes that its task does not know about.
+    if (plannedTasks.isEmpty() || !mayShareDeleteFilesOutsidePlan() || !hasDeleteFiles()) {
       return plannedTasks;
     }
 
@@ -165,6 +166,13 @@ public class IcebergOptimizingPlanner extends AbstractOptimizingPlanner {
         Expressions.alwaysTrue().equals(partitionFilter)
             && !Expressions.alwaysTrue().equals(getPartitionFilter());
     return scannedWithConfigFilter || mixedTable.asUnkeyedTable().specs().size() > 1;
+  }
+
+  private boolean hasDeleteFiles() {
+    Map<String, String> summary =
+        mixedTable.asUnkeyedTable().snapshot(currentSnapshot.snapshotId()).summary();
+    // The total is optional, assume that there are delete files if it is missing.
+    return !"0".equals(summary.get(SnapshotSummary.TOTAL_DELETE_FILES_PROP));
   }
 
   /** Delete files of every data file in the snapshot that has any, regardless of filters. */

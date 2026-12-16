@@ -193,6 +193,24 @@ class TestIcebergSharedDeleteOptimizing {
     assertTrue(Collections.disjoint(sharedDeletes, liveDeleteFiles()));
   }
 
+  @Test
+  void testEqualityDeletePrunedByFilterIsApplied() throws Exception {
+    // The filter matches the first file, but not the bounds of the delete that applies to it.
+    append(UNPARTITIONED, row(DELETED_ID, 5), row(8, 200));
+    for (int i = 1; i < MINOR_TRIGGER_FILE_COUNT; i++) {
+      append(UNPARTITIONED, row(100 + i, 200));
+    }
+    commitDelete(
+        FileHelpers.writeDeleteFile(
+            table,
+            newFile(UNPARTITIONED),
+            UNPARTITIONED,
+            Collections.singletonList(row(DELETED_ID, 5)),
+            SCHEMA));
+
+    optimizeAndAssertRowsUnchanged("p > 100", Expressions.alwaysTrue());
+  }
+
   private void assertOptimizedOnlyOnce(
       String filter, Expression partitionFilter, DeleteFile ownDelete) throws Exception {
     Set<String> sharedDeletes = liveDeleteFiles();
