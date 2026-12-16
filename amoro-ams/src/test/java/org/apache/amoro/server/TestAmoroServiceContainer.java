@@ -22,19 +22,34 @@ import static org.apache.amoro.server.AmoroServiceContainer.HAState.FOLLOWER;
 import static org.apache.amoro.server.AmoroServiceContainer.HAState.INITIALIZING;
 import static org.apache.amoro.server.AmoroServiceContainer.HAState.LEADER;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
+import org.apache.amoro.client.AmsServerInfo;
+import org.apache.amoro.config.Configurations;
+import org.apache.amoro.exception.BucketAssignStoreException;
 import org.apache.iceberg.common.DynFields;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 
 public class TestAmoroServiceContainer {
+
+  private static final String EXPOSED_HOST = "10.0.0.5";
+  private static final int OPTIMIZING_PORT = 1261;
+  private static final int HTTP_PORT = 1630;
 
   private static final DynFields.UnboundField<Boolean> MASTER_SLAVE_MODE_FIELD =
       DynFields.builder().hiddenImpl(AmoroServiceContainer.class, "IS_MASTER_SLAVE_MODE").build();
@@ -42,6 +57,12 @@ public class TestAmoroServiceContainer {
       DynFields.builder().hiddenImpl(AmoroServiceContainer.class, "haState").build();
   private static final DynFields.UnboundField<AmsAssignService> AMS_ASSIGN_SERVICE_FIELD =
       DynFields.builder().hiddenImpl(AmoroServiceContainer.class, "amsAssignService").build();
+  private static final DynFields.UnboundField<BucketAssignStore> BUCKET_ASSIGN_STORE_FIELD =
+      DynFields.builder().hiddenImpl(AmoroServiceContainer.class, "bucketAssignStore").build();
+  private static final DynFields.UnboundField<AmsServerInfo> SELF_SERVER_INFO_FIELD =
+      DynFields.builder().hiddenImpl(AmoroServiceContainer.class, "selfServerInfo").build();
+  private static final DynFields.UnboundField<Configurations> SERVICE_CONFIG_FIELD =
+      DynFields.builder().hiddenImpl(AmoroServiceContainer.class, "serviceConfig").build();
 
   private boolean originalMasterSlaveMode;
 
@@ -120,12 +141,131 @@ public class TestAmoroServiceContainer {
     assertEquals(FOLLOWER, serviceContainer.getHaState());
   }
 
+  /** Master-slave mode disabled: nodes are never registered, no store is even created. */
+  @Test
+  public void testStartBaseServicesSkipsNodeRegistrationWhenMasterSlaveModeDisabled()
+      throws Exception {
+    AmoroServiceContainer serviceContainer = mockServiceContainer(INITIALIZING);
+
+    serviceContainer.startBaseServices();
+
+    verify(serviceContainer, never()).createBucketAssignStore();
+    verify(serviceContainer, never()).startOptimizingService();
+    assertNull(BUCKET_ASSIGN_STORE_FIELD.bind(serviceContainer).get());
+    assertEquals(FOLLOWER, serviceContainer.getHaState());
+  }
+
+  /**
+   * Master-slave mode enabled: the node registers itself with the identity derived from the
+   * configuration, after the optimizing service is started and before it is reported as follower.
+   */
+  @Test
+  public void testStartBaseServicesRegistersNodeWhenMasterSlaveModeEnabled() throws Exception {
+    AmoroServiceContainer serviceContainer = mockServiceContainer(INITIALIZING);
+    MASTER_SLAVE_MODE_FIELD.asStatic().set(true);
+    SERVICE_CONFIG_FIELD.bind(serviceContainer).set(serviceConfig());
+    BucketAssignStore store = mock(BucketAssignStore.class);
+    doReturn(store).when(serviceContainer).createBucketAssignStore();
+
+    serviceContainer.startBaseServices();
+
+    ArgumentCaptor<AmsServerInfo> registered = ArgumentCaptor.forClass(AmsServerInfo.class);
+    InOrder inOrder = inOrder(serviceContainer, store);
+    inOrder.verify(serviceContainer).startRestServices();
+    inOrder.verify(serviceContainer).createBucketAssignStore();
+    inOrder.verify(serviceContainer).startOptimizingService();
+    inOrder.verify(store).registerNode(registered.capture());
+    assertEquals(EXPOSED_HOST, registered.getValue().getHost());
+    assertEquals(OPTIMIZING_PORT, registered.getValue().getThriftBindPort());
+    assertEquals(HTTP_PORT, registered.getValue().getRestBindPort());
+    verify(store).registerNode(any());
+    assertSame(store, BUCKET_ASSIGN_STORE_FIELD.bind(serviceContainer).get());
+    assertSame(registered.getValue(), SELF_SERVER_INFO_FIELD.bind(serviceContainer).get());
+    assertEquals(FOLLOWER, serviceContainer.getHaState());
+  }
+
+  /** A failing registration is not swallowed: it fails the base service startup. */
+  @Test
+  public void testFailedNodeRegistrationFailsBaseServiceStartup() throws Exception {
+    AmoroServiceContainer serviceContainer = mockServiceContainer(INITIALIZING);
+    MASTER_SLAVE_MODE_FIELD.asStatic().set(true);
+    SERVICE_CONFIG_FIELD.bind(serviceContainer).set(serviceConfig());
+    BucketAssignStore store = mock(BucketAssignStore.class);
+    doReturn(store).when(serviceContainer).createBucketAssignStore();
+    BucketAssignStoreException registrationFailure =
+        new BucketAssignStoreException("ZooKeeper is not reachable");
+    doThrow(registrationFailure).when(store).registerNode(any());
+
+    BucketAssignStoreException thrown =
+        assertThrows(BucketAssignStoreException.class, serviceContainer::startBaseServices);
+
+    assertSame(registrationFailure, thrown);
+    assertEquals(INITIALIZING, serviceContainer.getHaState());
+  }
+
+  /** Master-slave mode enabled: stopping unregisters the node with the identity it registered. */
+  @Test
+  public void testStopBaseServicesUnregistersNodeWhenMasterSlaveModeEnabled() throws Exception {
+    AmoroServiceContainer serviceContainer = mockServiceContainer(FOLLOWER);
+    MASTER_SLAVE_MODE_FIELD.asStatic().set(true);
+    BucketAssignStore store = mock(BucketAssignStore.class);
+    AmsServerInfo selfServerInfo = new AmsServerInfo();
+    BUCKET_ASSIGN_STORE_FIELD.bind(serviceContainer).set(store);
+    SELF_SERVER_INFO_FIELD.bind(serviceContainer).set(selfServerInfo);
+
+    serviceContainer.stopBaseServices();
+
+    InOrder inOrder = inOrder(store);
+    inOrder.verify(store).removeNode(selfServerInfo);
+    inOrder.verify(store).close();
+    assertNull(BUCKET_ASSIGN_STORE_FIELD.bind(serviceContainer).get());
+  }
+
+  /** A failing unregistration must still close the store. */
+  @Test
+  public void testStopBaseServicesClosesStoreWhenUnregistrationFails() throws Exception {
+    AmoroServiceContainer serviceContainer = mockServiceContainer(FOLLOWER);
+    MASTER_SLAVE_MODE_FIELD.asStatic().set(true);
+    BucketAssignStore store = mock(BucketAssignStore.class);
+    AmsServerInfo selfServerInfo = new AmsServerInfo();
+    BUCKET_ASSIGN_STORE_FIELD.bind(serviceContainer).set(store);
+    SELF_SERVER_INFO_FIELD.bind(serviceContainer).set(selfServerInfo);
+    doThrow(new BucketAssignStoreException("store is down")).when(store).removeNode(selfServerInfo);
+
+    serviceContainer.stopBaseServices();
+
+    verify(store).removeNode(selfServerInfo);
+    verify(store).close();
+    assertNull(BUCKET_ASSIGN_STORE_FIELD.bind(serviceContainer).get());
+  }
+
+  /** Master-slave mode disabled: stopping never touches a store. */
+  @Test
+  public void testStopBaseServicesSkipsStoreWhenMasterSlaveModeDisabled() throws Exception {
+    AmoroServiceContainer serviceContainer = mockServiceContainer(FOLLOWER);
+    BucketAssignStore store = mock(BucketAssignStore.class);
+    BUCKET_ASSIGN_STORE_FIELD.bind(serviceContainer).set(store);
+
+    serviceContainer.stopBaseServices();
+
+    verifyNoInteractions(store);
+  }
+
+  private Configurations serviceConfig() {
+    Configurations config = new Configurations();
+    config.setString(AmoroManagementConf.SERVER_EXPOSE_HOST, EXPOSED_HOST);
+    config.setInteger(AmoroManagementConf.OPTIMIZING_SERVICE_THRIFT_BIND_PORT, OPTIMIZING_PORT);
+    config.setInteger(AmoroManagementConf.HTTP_SERVER_PORT, HTTP_PORT);
+    return config;
+  }
+
   private AmoroServiceContainer mockServiceContainer(AmoroServiceContainer.HAState haState)
       throws Exception {
     AmoroServiceContainer serviceContainer = mock(AmoroServiceContainer.class);
     HA_STATE_FIELD.bind(serviceContainer).set(haState);
     doCallRealMethod().when(serviceContainer).getHaState();
     doCallRealMethod().when(serviceContainer).startBaseServices();
+    doCallRealMethod().when(serviceContainer).stopBaseServices();
     return serviceContainer;
   }
 }

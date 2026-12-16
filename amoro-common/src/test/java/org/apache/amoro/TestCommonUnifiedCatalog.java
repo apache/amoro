@@ -19,15 +19,19 @@
 package org.apache.amoro;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.apache.amoro.api.CatalogMeta;
 import org.apache.amoro.properties.CatalogMetaProperties;
+import org.apache.amoro.table.TableMetaStore;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public class TestCommonUnifiedCatalog {
@@ -126,6 +130,33 @@ public class TestCommonUnifiedCatalog {
 
     assertEquals("updated-server", catalog.properties().get("probe-key"));
     assertEquals(2, initializations.get());
+  }
+
+  @Test
+  public void testFailedInitializerDoesNotPublishRefreshedState() {
+    serverMeta.putToCatalogProperties("server-only", "before");
+    AtomicBoolean failRefresh = new AtomicBoolean();
+    CommonUnifiedCatalog catalog =
+        new CommonUnifiedCatalog(serverMeta::deepCopy, Collections.emptyMap()) {
+          @Override
+          protected void initializeFormatCatalogs() {
+            if (failRefresh.get()) {
+              assertEquals("after", properties().get("server-only"));
+              throw new IllegalStateException("initialization failed");
+            }
+          }
+        };
+    TableMetaStore originalStore = catalog.authenticationContext();
+
+    serverMeta.putToCatalogProperties("server-only", "after");
+    failRefresh.set(true);
+    assertThrows(IllegalStateException.class, catalog::refresh);
+    assertEquals("before", catalog.properties().get("server-only"));
+    assertSame(originalStore, catalog.authenticationContext());
+
+    failRefresh.set(false);
+    catalog.refresh();
+    assertEquals("after", catalog.properties().get("server-only"));
   }
 
   private CommonUnifiedCatalog createCatalog(Map<String, String> clientProperties) {
