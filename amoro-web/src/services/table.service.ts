@@ -40,6 +40,23 @@ export function getTableList(params: {
   return request.get(`api/ams/v1/catalogs/${catalog}/databases/${db}/tables`, { params: { keywords } })
 }
 
+export function getTableFilterDatabaseList(catalog: string): Promise<string[]> {
+  return request.get(`api/ams/v1/catalogs/${catalog}/table-filter/databases`)
+}
+
+export interface TableFilterTable {
+  name: string
+  matched: boolean
+}
+
+export function getTableFilterTableList(params: {
+  catalog: string
+  db: string
+}): Promise<TableFilterTable[]> {
+  const { catalog, db } = params
+  return request.get(`api/ams/v1/catalogs/${catalog}/table-filter/databases/${db}/tables`)
+}
+
 // get tables detail
 export function getTableDetail(
   { catalog = '' as string, db = '' as string, table = '' as string, token = '' as string },
