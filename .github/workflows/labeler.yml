@@ -16,17 +16,42 @@
 #
 
 name: "Pull Request Labeler"
-on: pull_request_target
+on:
+  workflow_run:
+    workflows: ["PR signal"]
+    types: [requested]
 
-permissions:
-  contents: read
-  pull-requests: write
+permissions: {}
 
 jobs:
   triage:
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository != null
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
-      - uses: actions/labeler@v4
+      # For forks, workflow_run.pull_requests can be empty.
+      - name: Find open pull requests for the current head
+        id: pr
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
-          repo-token: "${{ secrets.GITHUB_TOKEN }}"
+          result-encoding: string
+          script: |
+            const run = context.payload.workflow_run
+            const pulls = await github.paginate(github.rest.pulls.list, {
+              ...context.repo,
+              state: 'open',
+              head: `${run.head_repository.owner.login}:${run.head_branch}`,
+            })
+            return pulls
+              .filter(pr => pr.head.repo?.id === run.head_repository.id && pr.head.sha === run.head_sha)
+              .map(pr => pr.number)
+              .join('\n')
+
+      - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+        if: steps.pr.outputs.result != ''
+        with:
+          pr-number: ${{ steps.pr.outputs.result }}
+          dot: false
           sync-labels: true
