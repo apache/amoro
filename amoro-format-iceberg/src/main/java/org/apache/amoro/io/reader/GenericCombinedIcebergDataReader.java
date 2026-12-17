@@ -70,8 +70,6 @@ public class GenericCombinedIcebergDataReader implements OptimizingDataReader {
   protected final boolean reuseContainer;
   protected CombinedDeleteFilter<Record> deleteFilter;
 
-  protected PartitionSpec spec;
-
   protected RewriteFilesInput input;
 
   public GenericCombinedIcebergDataReader(
@@ -87,7 +85,6 @@ public class GenericCombinedIcebergDataReader implements OptimizingDataReader {
       RewriteFilesInput rewriteFilesInput,
       String deleteGroup) {
     this.tableSchema = tableSchema;
-    this.spec = spec;
     this.encryptionManager = encryptionManager;
     this.nameMapping = nameMapping;
     this.caseSensitive = caseSensitive;
@@ -113,7 +110,7 @@ public class GenericCombinedIcebergDataReader implements OptimizingDataReader {
             CloseableIterable.transform(
                 CloseableIterable.withNoopClose(
                     Arrays.stream(input.rewrittenDataFiles()).collect(Collectors.toList())),
-                s -> openFile(s, spec, requireSchema)));
+                s -> openFile(s, requireSchema)));
 
     StructForDelete<Record> structForDelete =
         new StructForDelete<>(requireSchema, deleteFilter.deleteIds());
@@ -145,7 +142,7 @@ public class GenericCombinedIcebergDataReader implements OptimizingDataReader {
             CloseableIterable.transform(
                 CloseableIterable.withNoopClose(
                     Arrays.stream(input.rePosDeletedDataFiles()).collect(Collectors.toList())),
-                s -> openFile(s, spec, requireSchema)));
+                s -> openFile(s, requireSchema)));
 
     StructForDelete<Record> structForDelete =
         new StructForDelete<>(requireSchema, deleteFilter.deleteIds());
@@ -162,8 +159,9 @@ public class GenericCombinedIcebergDataReader implements OptimizingDataReader {
     deleteFilter.close();
   }
 
-  private CloseableIterable<Record> openFile(
-      DataFile dataFile, PartitionSpec spec, Schema require) {
+  private CloseableIterable<Record> openFile(DataFile dataFile, Schema require) {
+    // The file may have been written with an older spec than the current one of the table.
+    PartitionSpec spec = input.getTable().asUnkeyedTable().specs().get(dataFile.specId());
     Map<Integer, ?> idToConstant =
         DataReaderCommon.getIdToConstant(dataFile, require, spec, convertConstant);
 
