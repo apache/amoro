@@ -31,6 +31,7 @@ import org.apache.amoro.table.TableIdentifier;
 import org.apache.amoro.utils.IcebergThreadPools;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.iceberg.DataFile;
+import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.ExpireSnapshots;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.PartitionSpec;
@@ -102,7 +103,7 @@ class TestIcebergTableMaintainer {
   void testFileLevelExpirationKeepsDeleteFileOfRetainedDataFile() throws IOException {
     Table table = createTable();
     DataFile retained = appendDataFile(table, record(1, 100L), record(2, 9000L));
-    deletePosition(table, retained, 1);
+    table.newRowDelta().addDeletes(writePositionDelete(table, retained, 1)).commit();
     appendDataFile(table, record(3, 200L));
     assertEquals(Arrays.asList(1, 3), readIds(table));
 
@@ -114,14 +115,18 @@ class TestIcebergTableMaintainer {
   @Test
   void testFileLevelExpirationKeepsDeleteFileWhenNoDataFileIsExpired() throws IOException {
     Table table = createTable();
-    DataFile retained = appendDataFile(table, record(1, 100L), record(2, 9000L));
-    deletePosition(table, retained, 1);
-    appendDataFile(table, record(3, 200L), record(4, 9000L));
-    assertEquals(Arrays.asList(1, 3, 4), readIds(table));
+    // Committed together, so the delete file has the same sequence number as the data file.
+    DataFile retained = writeDataFile(table, record(1, 100L), record(2, 9000L));
+    table
+        .newRowDelta()
+        .addRows(retained)
+        .addDeletes(writePositionDelete(table, retained, 1))
+        .commit();
+    assertEquals(Collections.singletonList(1), readIds(table));
 
     expireFilesOlderThan(table, 1001L);
 
-    assertEquals(Arrays.asList(1, 3, 4), readIds(table));
+    assertEquals(Collections.singletonList(1), readIds(table));
   }
 
   private Table createTable() {
@@ -150,18 +155,22 @@ class TestIcebergTableMaintainer {
   }
 
   private static DataFile appendDataFile(Table table, Record... records) throws IOException {
+    DataFile dataFile = writeDataFile(table, records);
+    table.newAppend().appendFile(dataFile).commit();
+    return dataFile;
+  }
+
+  private static DataFile writeDataFile(Table table, Record... records) throws IOException {
     DataWriter<Record> writer =
         new GenericAppenderFactory(SCHEMA)
             .newDataWriter(newOutputFile(table), FileFormat.PARQUET, null);
     try (DataWriter<Record> closeable = writer) {
       closeable.write(Arrays.asList(records));
     }
-    DataFile dataFile = writer.toDataFile();
-    table.newAppend().appendFile(dataFile).commit();
-    return dataFile;
+    return writer.toDataFile();
   }
 
-  private static void deletePosition(Table table, DataFile dataFile, long position)
+  private static DeleteFile writePositionDelete(Table table, DataFile dataFile, long position)
       throws IOException {
     PositionDeleteWriter<Record> writer =
         new GenericAppenderFactory(SCHEMA)
@@ -169,7 +178,7 @@ class TestIcebergTableMaintainer {
     try (PositionDeleteWriter<Record> closeable = writer) {
       closeable.write(PositionDelete.<Record>create().set(dataFile.path(), position, null));
     }
-    table.newRowDelta().addDeletes(writer.toDeleteFile()).commit();
+    return writer.toDeleteFile();
   }
 
   private static void expireFilesOlderThan(Table table, long timestampMillis) {
