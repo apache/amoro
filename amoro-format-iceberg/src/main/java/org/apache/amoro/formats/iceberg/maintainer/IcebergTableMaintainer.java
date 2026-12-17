@@ -1049,23 +1049,16 @@ public class IcebergTableMaintainer implements TableMaintainer {
 
   /** Internal class for tracking data file freshness. */
   public static class DataFileFreshness {
-    long latestExpiredSeq;
     long latestUpdateMillis;
     long expiredDataFileCount;
     long totalDataFileCount;
 
-    DataFileFreshness(long sequenceNumber, long latestUpdateMillis) {
-      this.latestExpiredSeq = sequenceNumber;
+    DataFileFreshness(long latestUpdateMillis) {
       this.latestUpdateMillis = latestUpdateMillis;
     }
 
     DataFileFreshness updateLatestMillis(long ts) {
       this.latestUpdateMillis = ts;
-      return this;
-    }
-
-    DataFileFreshness updateExpiredSeq(Long seq) {
-      this.latestExpiredSeq = seq;
       return this;
     }
 
@@ -1097,16 +1090,11 @@ public class IcebergTableMaintainer implements TableMaintainer {
         }
       } else {
         partitionFreshness.putIfAbsent(
-            partition,
-            new DataFileFreshness(fileEntry.getFile().dataSequenceNumber(), literal.value())
-                .incTotalCount());
+            partition, new DataFileFreshness(literal.value()).incTotalCount());
       }
       expired = literal.comparator().compare(expireTimestamp, literal.value()) >= 0;
       if (expired) {
-        partitionFreshness.computeIfPresent(
-            partition,
-            (k, v) ->
-                v.updateExpiredSeq(fileEntry.getFile().dataSequenceNumber()).incExpiredCount());
+        partitionFreshness.computeIfPresent(partition, (k, v) -> v.incExpiredCount());
       }
     }
 
@@ -1127,19 +1115,8 @@ public class IcebergTableMaintainer implements TableMaintainer {
             && partitionFreshness.get(contentFile.partition()).expiredDataFileCount
                 == partitionFreshness.get(contentFile.partition()).totalDataFileCount;
       case FILE:
-        if (!contentFile.content().equals(FileContent.DATA)) {
-          long seqUpperBound =
-              partitionFreshness.getOrDefault(
-                      contentFile.partition(),
-                      new DataFileFreshness(Long.MIN_VALUE, Long.MAX_VALUE))
-                  .latestExpiredSeq;
-          // only expire delete files with sequence-number less or equal to expired data file
-          // there may be some dangling delete files, they will be cleaned by
-          // OrphanFilesCleaningProcess
-          return fileEntry.getFile().dataSequenceNumber() <= seqUpperBound;
-        } else {
-          return true;
-        }
+        // a delete file may still apply to a retained data file, so only expire data files here
+        return contentFile.content().equals(FileContent.DATA);
       default:
         return false;
     }
