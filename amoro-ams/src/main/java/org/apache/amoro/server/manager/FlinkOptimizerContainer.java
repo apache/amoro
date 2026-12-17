@@ -51,16 +51,13 @@ import org.apache.flink.runtime.webmonitor.handlers.JarRunRequestBody;
 import org.apache.flink.runtime.webmonitor.handlers.JarRunResponseBody;
 import org.apache.flink.runtime.webmonitor.handlers.JarUploadHeaders;
 import org.apache.flink.runtime.webmonitor.handlers.JarUploadResponseBody;
-import org.apache.hadoop.yarn.api.records.YarnApplicationState;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -75,7 +72,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -102,9 +98,6 @@ public class FlinkOptimizerContainer extends AbstractOptimizerContainer {
   public static final String SESSION_CLUSTER_JOB_ID = "session-cluster-job-id";
 
   private static final Pattern FLINK_JOB_ID_PATTERN = Pattern.compile("[0-9a-fA-F]{32}");
-  private static final Pattern YARN_REPORT_FIELD =
-      Pattern.compile("(Application-Id|Application-Name|State|Diagnostics)\\s*:\\s*(.*)");
-  private static final int YARN_REPORT_HEADER_BYTES = 64 * 1024;
   private static final long FLINK_CLIENT_TIMEOUT_SECOND_DEFAULT = 30; // 30s
 
   private final Supplier<ExecutorService> clientExecutorServiceSupplier =
@@ -159,8 +152,13 @@ public class FlinkOptimizerContainer extends AbstractOptimizerContainer {
   }
 
   @Override
+  public boolean isYarn() {
+    return target == Target.YARN_PER_JOB || target == Target.YARN_APPLICATION;
+  }
+
+  @Override
   protected Map<String, String> doScaleOut(Resource resource) {
-    if (target == Target.YARN_PER_JOB || target == Target.YARN_APPLICATION) {
+    if (isYarn()) {
       resource.getProperties().remove(YARN_APPLICATION_ID_PROPERTY);
     }
     if (target.runByFlinkRestClient()) {
@@ -185,7 +183,7 @@ public class FlinkOptimizerContainer extends AbstractOptimizerContainer {
         String[] cmd = {"/bin/sh", "-c", startUpCmd};
         LOG.info("Starting flink optimizer using command : {}", startUpCmd);
         ProcessBuilder processBuilder = new ProcessBuilder(cmd);
-        if (target == Target.YARN_PER_JOB || target == Target.YARN_APPLICATION) {
+        if (isYarn()) {
           processBuilder.redirectErrorStream(true);
         }
         Process exec = processBuilder.start();
@@ -421,18 +419,16 @@ public class FlinkOptimizerContainer extends AbstractOptimizerContainer {
   private void releaseYarnResource(Resource resource) {
     String applicationId = resource.getProperties().get(YARN_APPLICATION_ID_PROPERTY);
     Preconditions.checkArgument(
-        applicationId != null && applicationId.matches("application_[0-9]+_[0-9]+"),
-        "Missing or invalid YARN application ID");
-    Preconditions.checkArgument(
         StringUtils.isNotBlank(resource.getGroupName())
             && StringUtils.isNotBlank(resource.getResourceId()),
         "Cannot identify the Flink optimizer resource");
-    String applicationName = yarnApplicationName(resource);
-    long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(flinkClientTimeoutSecond);
     Exception cancelFailure = null;
     try {
       List<String> exports = exportSystemProperties();
-      if (isYarnApplicationTerminal(exports, deadlineNanos, applicationId, applicationName)) {
+      YarnApplicationRelease application =
+          new YarnApplicationRelease(
+              exports, applicationId, yarnApplicationName(resource), flinkClientTimeoutSecond);
+      if (application.isTerminal()) {
         return;
       }
 
@@ -451,21 +447,14 @@ public class FlinkOptimizerContainer extends AbstractOptimizerContainer {
                 target.getValue(),
                 "-Dyarn.application.id=" + applicationId,
                 jobId),
-            deadlineNanos,
+            application.deadlineNanos(),
             "Cancel Flink optimizer job");
       } catch (IOException | IllegalStateException e) {
         // The job may disappear between the initial check and cancel. Only RM can confirm release.
         cancelFailure = e;
       }
 
-      while (deadlineNanos - System.nanoTime() > 0) {
-        if (isYarnApplicationTerminal(exports, deadlineNanos, applicationId, applicationName)) {
-          return;
-        }
-        TimeUnit.NANOSECONDS.sleep(
-            Math.min(TimeUnit.SECONDS.toNanos(1), deadlineNanos - System.nanoTime()));
-      }
-      throw new IllegalStateException("Timed out waiting for YARN application to terminate");
+      application.awaitTermination();
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       if (cancelFailure != null) {
@@ -480,72 +469,6 @@ public class FlinkOptimizerContainer extends AbstractOptimizerContainer {
       throw new IllegalStateException(
           "Failed to confirm release of Flink YARN application " + applicationId,
           cancelFailure == null ? e : cancelFailure);
-    }
-  }
-
-  private static boolean isYarnApplicationTerminal(
-      List<String> exports, long deadlineNanos, String applicationId, String applicationName)
-      throws IOException, InterruptedException {
-    Path report = Files.createTempFile("amoro-yarn-application-", ".report");
-    String header;
-    try {
-      ExecUtil.exec(
-          ExecUtil.shellCommand(
-                  exports,
-                  "YARN_BIN_HOME=${HADOOP_YARN_HOME:-${HADOOP_HOME:-}} && "
-                      + "exec \"${YARN_BIN_HOME:+$YARN_BIN_HOME/bin/}yarn\" \"$@\"",
-                  "application",
-                  "-status",
-                  applicationId)
-              .redirectOutput(report.toFile()),
-          deadlineNanos,
-          "Read YARN application " + applicationId);
-      try (InputStream stdout = Files.newInputStream(report)) {
-        header = new String(stdout.readNBytes(YARN_REPORT_HEADER_BYTES), StandardCharsets.UTF_8);
-      }
-    } finally {
-      Files.deleteIfExists(report);
-    }
-    Map<String, String> fields = new HashMap<>();
-    // Bound the read even for large diagnostics, and do not trust a partial last line.
-    for (String line : header.substring(0, header.lastIndexOf('\n') + 1).split("\n")) {
-      Matcher field = YARN_REPORT_FIELD.matcher(line.trim());
-      if (!field.matches()) {
-        continue;
-      }
-      if ("Diagnostics".equals(field.group(1))) {
-        // Multiline diagnostics are free text and may look like the report fields.
-        break;
-      }
-      Preconditions.checkState(
-          fields.putIfAbsent(field.group(1), field.group(2)) == null,
-          "Ambiguous YARN report for %s",
-          applicationId);
-    }
-    Preconditions.checkState(
-        deadlineNanos - System.nanoTime() > 0,
-        "Reading YARN report for %s timed out",
-        applicationId);
-    if (!applicationId.equals(fields.get("Application-Id"))
-        || !applicationName.equals(fields.get("Application-Name"))) {
-      throw new IllegalStateException(
-          "YARN report does not identify the optimizer application " + applicationId);
-    }
-    String state = fields.get("State");
-    if (state == null) {
-      throw new IllegalStateException("Missing YARN state for " + applicationId);
-    }
-    try {
-      switch (YarnApplicationState.valueOf(state)) {
-        case FINISHED:
-        case FAILED:
-        case KILLED:
-          return true;
-        default:
-          return false;
-      }
-    } catch (IllegalArgumentException e) {
-      throw new IllegalStateException("Invalid YARN state for " + applicationId);
     }
   }
 
