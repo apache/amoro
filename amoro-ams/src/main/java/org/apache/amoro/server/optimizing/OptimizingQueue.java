@@ -621,9 +621,7 @@ public class OptimizingQueue extends PersistentBase {
               }
             }
             if (task != null) {
-              optimizingTasksMap
-                  .computeIfAbsent(tableRuntime.getTableIdentifier(), k -> new AtomicInteger(0))
-                  .incrementAndGet();
+              acquireTaskQuota();
               task.schedule(thread);
             }
             return task;
@@ -813,7 +811,14 @@ public class OptimizingQueue extends PersistentBase {
       }
     }
 
-    /** Releases the slot that {@link #poll} took for a task of this table. */
+    /** Takes a slot of this table for a task that is handed out to an optimizer. */
+    private void acquireTaskQuota() {
+      optimizingTasksMap
+          .computeIfAbsent(tableRuntime.getTableIdentifier(), k -> new AtomicInteger(0))
+          .incrementAndGet();
+    }
+
+    /** Releases the slot that {@link #acquireTaskQuota} took for a task of this table. */
     private void releaseTaskQuota() {
       optimizingTasksMap.compute(
           tableRuntime.getTableIdentifier(),
@@ -1108,6 +1113,10 @@ public class OptimizingQueue extends PersistentBase {
                 // Don't reset — let the optimizer finish execution and report
                 // the result. If the optimizer is dead, OptimizerKeeper will
                 // detect the stale token and reset the task via retryTask().
+                // The task is still held by an optimizer, so count its slot again: the counter
+                // is kept in memory only, and the slot is released when the task completes, is
+                // canceled or is reset.
+                acquireTaskQuota();
                 LOG.debug(
                     "Keeping task {} in {} during recovery, waiting for optimizer to complete",
                     taskRuntime.getTaskId(),

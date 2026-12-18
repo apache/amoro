@@ -367,6 +367,55 @@ public class TestOptimizingQueue extends AMSTableTestBase {
   }
 
   @Test
+  public void testRecoveredTaskHoldsQuota() {
+    DefaultTableRuntime tableRuntime = initTableWithPartitionedFiles();
+    OptimizingQueue queue =
+        new OptimizingQueue(
+            CATALOG_MANAGER,
+            testResourceGroup(),
+            resourceGroup -> 2,
+            planExecutor,
+            Collections.singletonList(tableRuntime),
+            1);
+    TaskRuntime<?> task = queue.pollTask(optimizerThread, MAX_POLLING_TIME, false);
+    Assert.assertNotNull(task);
+    Assert.assertEquals(TaskRuntime.Status.SCHEDULED, task.getStatus());
+    queue.dispose();
+
+    // Rebuild the queue from persistent state, as an AMS restart does.
+    OptimizingQueue restored =
+        new OptimizingQueue(
+            CATALOG_MANAGER,
+            testResourceGroup(),
+            resourceGroup -> 2,
+            planExecutor,
+            Collections.singletonList(tableRuntime),
+            1);
+    // The recovered SCHEDULED task still holds the only slot of the table.
+    Assert.assertNull(restored.pollTask(optimizerThread2, MAX_POLLING_TIME, false));
+
+    // Another task is handed out over the quota and holds a second slot.
+    TaskRuntime<?> overQuotaTask = restored.pollTask(optimizerThread2, MAX_POLLING_TIME, true);
+    Assert.assertNotNull(overQuotaTask);
+    Assert.assertNotEquals(task.getTaskId(), overQuotaTask.getTaskId());
+    restored.ackTask(overQuotaTask.getTaskId(), optimizerThread2);
+
+    // Resetting the recovered task releases its own slot only, so the table is still at its
+    // quota because of the other task.
+    TaskRuntime<?> recoveredTask =
+        restored.collectTasks(t -> t.getTaskId().equals(task.getTaskId())).get(0);
+    restored.retryTask(recoveredTask);
+    Assert.assertEquals(TaskRuntime.Status.PLANNED, recoveredTask.getStatus());
+    Assert.assertNull(restored.pollTask(optimizerThread, MAX_POLLING_TIME, false));
+
+    restored.completeTask(
+        optimizerThread2,
+        buildOptimizingTaskResult(overQuotaTask.getTaskId(), optimizerThread2.getThreadId()));
+    Assert.assertNotNull(restored.pollTask(optimizerThread, MAX_POLLING_TIME, false));
+    restored.dispose();
+  }
+
+  @Test
   public void testPollTaskWithOverQuotaEnabled() {
     DefaultTableRuntime tableRuntime = initTableWithPartitionedFiles();
     OptimizingQueue queue =
