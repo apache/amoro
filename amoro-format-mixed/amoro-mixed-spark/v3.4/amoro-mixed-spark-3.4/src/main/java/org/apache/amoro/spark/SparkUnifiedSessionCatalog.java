@@ -19,6 +19,7 @@
 package org.apache.amoro.spark;
 
 import org.apache.amoro.TableFormat;
+import org.apache.amoro.spark.mixed.MixedTableStoreType;
 import org.apache.iceberg.spark.functions.SparkFunctions;
 import org.apache.spark.sql.catalyst.analysis.NoSuchFunctionException;
 import org.apache.spark.sql.catalyst.analysis.NoSuchNamespaceException;
@@ -48,6 +49,10 @@ public class SparkUnifiedSessionCatalog<
 
   @Override
   public Table loadTable(Identifier ident, String version) throws NoSuchTableException {
+    if (ident.namespace().length == 2
+        && MixedTableStoreType.from(ident.name()) == MixedTableStoreType.BASE) {
+      return getTargetCatalog().loadTable(ident, version);
+    }
     try {
       TableCatalog catalog = getTargetCatalog();
       SparkUnifiedCatalogBase unifiedCatalog = (SparkUnifiedCatalogBase) catalog;
@@ -59,6 +64,10 @@ public class SparkUnifiedSessionCatalog<
 
   @Override
   public Table loadTable(Identifier ident, long timestamp) throws NoSuchTableException {
+    if (ident.namespace().length == 2
+        && MixedTableStoreType.from(ident.name()) == MixedTableStoreType.BASE) {
+      return getTargetCatalog().loadTable(ident, timestamp);
+    }
     try {
       TableCatalog catalog = getTargetCatalog();
       SparkUnifiedCatalogBase unifiedCatalog = (SparkUnifiedCatalogBase) catalog;

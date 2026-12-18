@@ -32,6 +32,7 @@ import org.apache.amoro.client.AmsThriftUrl;
 import org.apache.amoro.shade.guava32.com.google.common.base.Preconditions;
 import org.apache.amoro.shade.guava32.com.google.common.collect.ImmutableMap;
 import org.apache.amoro.shade.guava32.com.google.common.collect.Maps;
+import org.apache.amoro.spark.mixed.MixedTableStoreType;
 import org.apache.amoro.table.TableMetaStore;
 import org.apache.amoro.utils.MixedFormatCatalogUtil;
 import org.apache.commons.lang3.StringUtils;
@@ -307,6 +308,27 @@ public class SparkUnifiedCatalogBase implements TableCatalog, SupportsNamespaces
 
   protected TableCatalog tableCatalog(TableFormat format) {
     return tableCatalogs.computeIfAbsent(format, this::initializeTableCatalog);
+  }
+
+  protected TableCatalog getTableCatalogForBaseIdentifier(Identifier ident)
+      throws NoSuchTableException {
+    if (ident.namespace().length != 2
+        || MixedTableStoreType.from(ident.name()) != MixedTableStoreType.BASE) {
+      return null;
+    }
+    String parentDatabase = ident.namespace()[0];
+    String parentTableName = ident.namespace()[1];
+    try {
+      AmoroTable<?> table = unifiedCatalog.loadTable(parentDatabase, parentTableName);
+      TableFormat format = table.format();
+      if (format != TableFormat.MIXED_ICEBERG && format != TableFormat.MIXED_HIVE) {
+        throw new UnsupportedOperationException(
+            "Base table is only supported for mixed formats, but got: " + format);
+      }
+      return tableCatalog(format);
+    } catch (org.apache.amoro.NoSuchTableException e) {
+      throw new NoSuchTableException(ident);
+    }
   }
 
   private TableCatalog initializeTableCatalog(TableFormat format) {

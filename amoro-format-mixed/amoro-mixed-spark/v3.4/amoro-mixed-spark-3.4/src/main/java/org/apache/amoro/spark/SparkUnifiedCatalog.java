@@ -81,6 +81,16 @@ public class SparkUnifiedCatalog extends SparkUnifiedCatalogBase
    */
   @Override
   public Table loadTable(Identifier ident, String version) throws NoSuchTableException {
+    if (ident.namespace().length == 2) {
+      TableCatalog catalog = getTableCatalogForBaseIdentifier(ident);
+      if (catalog != null) {
+        try {
+          return catalog.loadTable(ident, version);
+        } catch (NoSuchTableException e) {
+          throw new NoSuchTableException(ident);
+        }
+      }
+    }
     TableCatalog tableCatalog = tableCatalog(TableFormat.ICEBERG);
     if (tableCatalog == null) {
       throw new UnsupportedOperationException("Doesn't support iceberg table catalog");
@@ -101,6 +111,16 @@ public class SparkUnifiedCatalog extends SparkUnifiedCatalogBase
    */
   @Override
   public Table loadTable(Identifier ident, long timestamp) throws NoSuchTableException {
+    if (ident.namespace().length == 2) {
+      TableCatalog catalog = getTableCatalogForBaseIdentifier(ident);
+      if (catalog != null) {
+        try {
+          return catalog.loadTable(ident, timestamp);
+        } catch (NoSuchTableException e) {
+          throw new NoSuchTableException(ident);
+        }
+      }
+    }
     TableCatalog tableCatalog = tableCatalog(TableFormat.ICEBERG);
     if (tableCatalog == null) {
       throw new UnsupportedOperationException("Only support iceberg format now!");
