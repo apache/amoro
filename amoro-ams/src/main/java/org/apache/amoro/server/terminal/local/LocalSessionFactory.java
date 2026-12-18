@@ -33,8 +33,11 @@ import org.apache.amoro.shade.guava32.com.google.common.collect.Sets;
 import org.apache.amoro.table.TableMetaStore;
 import org.apache.spark.SparkConf;
 import org.apache.spark.sql.SparkSession;
+import org.apache.spark.sql.connector.catalog.CatalogPlugin;
 import org.apache.spark.sql.internal.SQLConf;
+import scala.runtime.AbstractFunction0;
 
+import java.net.URI;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -79,6 +82,17 @@ public class LocalSessionFactory implements TerminalSessionFactory {
     sparkConf.put(SparkContextUtil.MIXED_FORMAT_PROPERTY_REFRESH_BEFORE_USAGE, "true");
 
     Map<String, String> finallyConf = configuration.toMap();
+    List<String> authenticatedPaimonCatalogs = Lists.newArrayList();
+    for (String catalog : catalogs) {
+      if (useAuthenticatedPaimonCatalog(catalog, sparkConf, metaStore)) {
+        sparkConf.put(
+            "spark.sql.catalog." + catalog, LocalAuthenticatedPaimonCatalog.class.getName());
+        sparkConf.put(
+            "spark.sql.catalog." + catalog + ".warehouse",
+            paimonWarehouse(catalog, sparkConf, metaStore));
+        authenticatedPaimonCatalogs.add(catalog);
+      }
+    }
     catalogs.stream()
         .filter(c -> isExternalConnector(c, configuration) || isExternalMetastore(c, configuration))
         .forEach(c -> setHadoopConfigToSparkSession(c, session, metaStore));
@@ -91,7 +105,66 @@ public class LocalSessionFactory implements TerminalSessionFactory {
       finallyConf.put(key, sparkConf.get(key));
     }
 
+    for (String catalog : authenticatedPaimonCatalogs) {
+      LocalAuthenticatedPaimonCatalog.withMetaStore(
+          metaStore,
+          () ->
+              session.withActive(
+                  new AbstractFunction0<CatalogPlugin>() {
+                    @Override
+                    public CatalogPlugin apply() {
+                      return session.sessionState().catalogManager().catalog(catalog);
+                    }
+                  }));
+    }
+
     return new LocalTerminalSession(catalogs, session, initializeLogs, finallyConf);
+  }
+
+  static boolean useAuthenticatedPaimonCatalog(
+      String catalog, Map<String, String> sparkConf, TableMetaStore metaStore) {
+    String prefix = "spark.sql.catalog." + catalog;
+    String metastore = sparkConf.getOrDefault(prefix + ".metastore", "filesystem");
+    if (!(metaStore.isKerberosAuthMethod()
+            || TableMetaStore.AUTH_METHOD_SIMPLE.equals(metaStore.getAuthMethod()))
+        || !SparkContextUtil.PAIMON_CATALOG.equals(sparkConf.get(prefix))
+        || !("filesystem".equalsIgnoreCase(metastore) || "hive".equalsIgnoreCase(metastore))) {
+      return false;
+    }
+    String warehouse = paimonWarehouse(catalog, sparkConf, metaStore);
+    return warehouse != null
+        && CatalogBoundPaimonFileIOLoader.supports(URI.create(warehouse).getScheme())
+        && CatalogBoundPaimonFileIOLoader.usesDefaultHadoopLoader(
+            URI.create(warehouse).getScheme());
+  }
+
+  private static String paimonWarehouse(
+      String catalog, Map<String, String> sparkConf, TableMetaStore metaStore) {
+    String prefix = "spark.sql.catalog." + catalog;
+    String warehouse = sparkConf.get(prefix + ".warehouse");
+    if (warehouse == null) {
+      return null;
+    }
+    org.apache.hadoop.fs.Path path = new org.apache.hadoop.fs.Path(warehouse);
+    if (path.toUri().getScheme() != null) {
+      return path.toString();
+    }
+    org.apache.hadoop.conf.Configuration conf =
+        new org.apache.hadoop.conf.Configuration(metaStore.getConfiguration());
+    sparkConf.forEach(
+        (key, value) -> {
+          if (key.startsWith(prefix + ".hadoop.")) {
+            conf.set(key.substring((prefix + ".hadoop.").length()), value);
+          }
+        });
+    URI defaultUri = org.apache.hadoop.fs.FileSystem.getDefaultUri(conf);
+    if (CatalogBoundPaimonFileIOLoader.supports(defaultUri.getScheme())) {
+      if (!path.isAbsolute()) {
+        throw new IllegalArgumentException("Paimon HDFS warehouse must be an absolute path");
+      }
+      return path.makeQualified(defaultUri, new org.apache.hadoop.fs.Path("/")).toString();
+    }
+    return warehouse;
   }
 
   private boolean isExternalMetastore(String catalog, Configurations configurations) {
