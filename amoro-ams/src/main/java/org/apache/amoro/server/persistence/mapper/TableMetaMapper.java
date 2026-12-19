@@ -97,17 +97,26 @@ public interface TableMetaMapper {
   Integer dropDb(@Param("catalogName") String catalogName, @Param("dbName") String dbName);
 
   @Update(
-      "UPDATE database_metadata SET table_count = table_count + #{tableCount} WHERE db_name = #{databaseName}")
+      "UPDATE database_metadata SET table_count = table_count + #{tableCount}"
+          + " WHERE catalog_name = #{catalogName} AND db_name = #{databaseName}")
   Integer incTableCount(
-      @Param("tableCount") Integer tableCount, @Param("databaseName") String databaseName);
+      @Param("tableCount") Integer tableCount,
+      @Param("catalogName") String catalogName,
+      @Param("databaseName") String databaseName);
 
   @Update(
-      "UPDATE database_metadata SET table_count = table_count - #{tableCount} WHERE db_name = #{databaseName}")
+      "UPDATE database_metadata SET table_count = table_count - #{tableCount}"
+          + " WHERE catalog_name = #{catalogName} AND db_name = #{databaseName}")
   Integer decTableCount(
-      @Param("tableCount") Integer tableCount, @Param("databaseName") String databaseName);
+      @Param("tableCount") Integer tableCount,
+      @Param("catalogName") String catalogName,
+      @Param("databaseName") String databaseName);
 
-  @Select("SELECT table_count FROM database_metadata WHERE db_name = #{databaseName}")
-  Integer selectTableCount(@Param("databaseName") String databaseName);
+  @Select(
+      "SELECT table_count FROM database_metadata"
+          + " WHERE catalog_name = #{catalogName} AND db_name = #{databaseName}")
+  Integer selectTableCount(
+      @Param("catalogName") String catalogName, @Param("databaseName") String databaseName);
 
   @Select(
       "SELECT table_identifier.table_id as table_id, table_identifier.catalog_name as catalog_name, "

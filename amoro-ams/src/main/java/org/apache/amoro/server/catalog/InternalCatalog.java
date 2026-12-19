@@ -282,20 +282,20 @@ public abstract class InternalCatalog extends ServerCatalog {
   }
 
   public Integer getTableCount(String databaseName) {
-    return getAs(TableMetaMapper.class, mapper -> mapper.selectTableCount(name()));
+    return getAs(TableMetaMapper.class, mapper -> mapper.selectTableCount(name(), databaseName));
   }
 
   protected void decreaseDatabaseTableCount(String databaseName) {
     doAsExisted(
         TableMetaMapper.class,
-        mapper -> mapper.decTableCount(1, databaseName),
+        mapper -> mapper.decTableCount(1, name(), databaseName),
         () -> new ObjectNotExistsException(getDatabaseDesc(databaseName)));
   }
 
   protected void increaseDatabaseTableCount(String databaseName) {
     doAsExisted(
         TableMetaMapper.class,
-        mapper -> mapper.incTableCount(1, databaseName),
+        mapper -> mapper.incTableCount(1, name(), databaseName),
         () -> new ObjectNotExistsException(getDatabaseDesc(databaseName)));
   }
 
