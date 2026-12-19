@@ -89,6 +89,8 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoField;
+import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -1152,13 +1154,15 @@ public class IcebergTableMaintainer implements TableMaintainer {
         }
       }
     } else if (type.typeId() == Type.TypeID.STRING) {
+      // Keep the time of day when the pattern has one, so that the upper bound is not moved back
+      // to the start of its day and compared as older than it is.
+      TemporalAccessor parsed = formatter.parse(upperBound.toString());
+      LocalDateTime upperBoundDateTime =
+          parsed.isSupported(ChronoField.HOUR_OF_DAY)
+              ? LocalDateTime.from(parsed)
+              : LocalDate.from(parsed).atStartOfDay();
       literal =
-          Literal.of(
-              LocalDate.parse(upperBound.toString(), formatter)
-                  .atStartOfDay()
-                  .atZone(getDefaultZoneId(field))
-                  .toInstant()
-                  .toEpochMilli());
+          Literal.of(upperBoundDateTime.atZone(getDefaultZoneId(field)).toInstant().toEpochMilli());
     } else if (type.typeId() == Type.TypeID.DATE) {
       if (upperBound instanceof Integer) {
         literal = Literal.of(((Integer) upperBound).longValue() * 24 * 60 * 60 * 1000);
