@@ -1112,13 +1112,6 @@ public class IcebergTableMaintainer implements TableMaintainer {
     return expired;
   }
 
-  public static boolean willNotRetain(
-      FileEntry fileEntry,
-      DataExpirationConfig expirationConfig,
-      Map<StructLike, DataFileFreshness> partitionFreshness) {
-    return willNotRetain(fileEntry, expirationConfig, partitionFreshness, Collections.emptySet());
-  }
-
   /**
    * Determine whether a candidate file entry should be expired instead of retained.
    *
@@ -1244,10 +1237,6 @@ public class IcebergTableMaintainer implements TableMaintainer {
     private final ContentFile<?> file;
     private final Literal<Long> tsBound;
     private final String referencedDataFile;
-
-    public FileEntry(ContentFile<?> file, Literal<Long> tsBound) {
-      this(file, tsBound, null);
-    }
 
     /**
      * Create a file entry with optional referenced data file location for position delete files.
