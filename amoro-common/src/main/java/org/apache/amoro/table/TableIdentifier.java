@@ -21,6 +21,7 @@ package org.apache.amoro.table;
 import org.apache.amoro.shade.guava32.com.google.common.base.Preconditions;
 
 import java.io.Serializable;
+import java.util.Locale;
 import java.util.Objects;
 
 /** Unique table identifier, consist of catalog, database, table name */
@@ -117,7 +118,14 @@ public class TableIdentifier implements Serializable {
     this.tableName = tableName;
   }
 
+  /**
+   * Returns a new identifier with database and table names lowercased independently of the JVM
+   * locale. The catalog name is preserved.
+   *
+   * @return a normalized identifier without modifying this identifier
+   */
   public TableIdentifier toLowCaseIdentifier() {
-    return new TableIdentifier(catalog, database.toLowerCase(), tableName.toLowerCase());
+    return new TableIdentifier(
+        catalog, database.toLowerCase(Locale.ROOT), tableName.toLowerCase(Locale.ROOT));
   }
 }
