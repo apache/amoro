@@ -236,6 +236,10 @@ public class MixedTableMaintainer implements TableMaintainer {
           DataExpirationConfig expirationConfig, Expression dataFilter, long expireTimestamp) {
     Map<StructLike, IcebergTableMaintainer.DataFileFreshness> partitionFreshness =
         Maps.newConcurrentMap();
+    Set<String> changeExpiredDataFiles = Sets.newHashSet();
+    Set<String> baseExpiredDataFiles = Sets.newHashSet();
+    boolean fileLevel =
+        expirationConfig.getExpirationLevel() == DataExpirationConfig.ExpireLevel.FILE;
 
     KeyedTable keyedTable = mixedTable.asKeyedTable();
     ChangeTable changeTable = keyedTable.changeTable();
@@ -244,11 +248,11 @@ public class MixedTableMaintainer implements TableMaintainer {
     CloseableIterable<MixedFileEntry> changeEntries =
         CloseableIterable.transform(
             changeMaintainer.fileScan(changeTable, dataFilter, expirationConfig, expireTimestamp),
-            e -> new MixedFileEntry(e.getFile(), e.getTsBound(), true));
+            e -> new MixedFileEntry(e.getFile(), e.getTsBound(), e.getReferencedDataFile(), true));
     CloseableIterable<MixedFileEntry> baseEntries =
         CloseableIterable.transform(
             baseMaintainer.fileScan(baseTable, dataFilter, expirationConfig, expireTimestamp),
-            e -> new MixedFileEntry(e.getFile(), e.getTsBound(), false));
+            e -> new MixedFileEntry(e.getFile(), e.getTsBound(), e.getReferencedDataFile(), false));
     IcebergTableMaintainer.ExpireFiles changeExpiredFiles =
         new IcebergTableMaintainer.ExpireFiles();
     IcebergTableMaintainer.ExpireFiles baseExpiredFiles = new IcebergTableMaintainer.ExpireFiles();
@@ -260,12 +264,24 @@ public class MixedTableMaintainer implements TableMaintainer {
           e -> {
             if (IcebergTableMaintainer.mayExpired(e, partitionFreshness, expireTimestamp)) {
               fileEntries.add(e);
+              if (fileLevel && e.getFile().content().equals(FileContent.DATA)) {
+                if (e.isChange()) {
+                  changeExpiredDataFiles.add(e.getFile().location());
+                } else {
+                  baseExpiredDataFiles.add(e.getFile().location());
+                }
+              }
             }
           });
       fileEntries
           .parallelStream()
           .filter(
-              e -> IcebergTableMaintainer.willNotRetain(e, expirationConfig, partitionFreshness))
+              e ->
+                  IcebergTableMaintainer.willNotRetain(
+                      e,
+                      expirationConfig,
+                      partitionFreshness,
+                      e.isChange() ? changeExpiredDataFiles : baseExpiredDataFiles))
           .forEach(
               e -> {
                 if (e.isChange()) {
@@ -597,8 +613,9 @@ public class MixedTableMaintainer implements TableMaintainer {
 
     private final boolean isChange;
 
-    MixedFileEntry(ContentFile<?> file, Literal<Long> tsBound, boolean isChange) {
-      super(file, tsBound);
+    MixedFileEntry(
+        ContentFile<?> file, Literal<Long> tsBound, String referencedDataFile, boolean isChange) {
+      super(file, tsBound, referencedDataFile);
       this.isChange = isChange;
     }
 

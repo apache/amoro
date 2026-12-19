@@ -19,21 +19,37 @@
 package org.apache.amoro.formats.iceberg.maintainer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import org.apache.amoro.IcebergFileEntry;
 import org.apache.amoro.config.DataExpirationConfig;
 import org.apache.amoro.io.AuthenticatedFileIO;
+import org.apache.amoro.io.AuthenticatedFileIOs;
 import org.apache.amoro.maintainer.TableMaintainerContext;
+import org.apache.amoro.scan.TableEntriesScan;
+import org.apache.amoro.table.BasicKeyedTable;
+import org.apache.amoro.table.PrimaryKeySpec;
 import org.apache.amoro.table.TableIdentifier;
+import org.apache.amoro.table.TableMetaStore;
 import org.apache.amoro.utils.IcebergThreadPools;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
+import org.apache.iceberg.DeleteFiles;
 import org.apache.iceberg.ExpireSnapshots;
+import org.apache.iceberg.FileContent;
 import org.apache.iceberg.FileFormat;
+import org.apache.iceberg.FileMetadata;
+import org.apache.iceberg.Metrics;
+import org.apache.iceberg.MetricsConfig;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
@@ -42,6 +58,7 @@ import org.apache.iceberg.data.GenericAppenderFactory;
 import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.IcebergGenerics;
 import org.apache.iceberg.data.Record;
+import org.apache.iceberg.deletes.EqualityDeleteWriter;
 import org.apache.iceberg.deletes.PositionDelete;
 import org.apache.iceberg.deletes.PositionDeleteWriter;
 import org.apache.iceberg.encryption.EncryptedFiles;
@@ -50,7 +67,9 @@ import org.apache.iceberg.encryption.EncryptionKeyMetadata;
 import org.apache.iceberg.hadoop.HadoopTables;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.DataWriter;
+import org.apache.iceberg.parquet.Parquet;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.ContentFileUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -60,7 +79,10 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 class TestIcebergTableMaintainer {
@@ -129,13 +151,152 @@ class TestIcebergTableMaintainer {
     assertEquals(Collections.singletonList(1), readIds(table));
   }
 
+  @Test
+  void testFileLevelExpirationRemovesSingleFilePositionDeleteByReferencedDataFile()
+      throws IOException {
+    Table table = createTable();
+    DataFile expired = appendDataFile(table, record(1, 100L), record(2, 200L));
+    DataFile retained = appendDataFile(table, record(3, 100L), record(4, 9000L));
+    DeleteFile expiredDelete = writePositionDeleteWithReferencedDataFile(table, expired, 1);
+    DeleteFile retainedDelete = writePositionDeleteWithReferencedDataFile(table, retained, 1);
+    table.newRowDelta().addDeletes(expiredDelete).addDeletes(retainedDelete).commit();
+    assertEquals(Arrays.asList(1, 3), readIds(table));
+
+    Map<String, String> summary = expireFilesOlderThan(table, 1001L);
+
+    assertEquals("1", summary.get("expired-data-files-cleaned"));
+    assertEquals("1", summary.get("expired-delete-files-cleaned"));
+    assertEquals(Collections.singleton(retainedDelete.location()), liveDeleteFileLocations(table));
+    assertEquals(Collections.singletonList(3), readIds(table));
+  }
+
+  @Test
+  void testFileLevelExpirationRemovesSingleFilePositionDeleteByPathBounds() throws IOException {
+    Table table = createTable();
+    DataFile expired = appendDataFile(table, record(1, 100L), record(2, 200L));
+    appendDataFile(table, record(3, 9000L));
+    DeleteFile expiredDelete = writePositionDeleteWithFullBounds(table, expired, 1);
+    assertNull(expiredDelete.referencedDataFile());
+    assertEquals(expired.location(), ContentFileUtil.referencedDataFileLocation(expiredDelete));
+    table.newRowDelta().addDeletes(expiredDelete).commit();
+    assertEquals(Arrays.asList(1, 3), readIds(table));
+
+    Map<String, String> summary = expireFilesOlderThan(table, 1001L);
+
+    assertEquals("1", summary.get("expired-data-files-cleaned"));
+    assertEquals("1", summary.get("expired-delete-files-cleaned"));
+    assertEquals(Collections.emptySet(), liveDeleteFileLocations(table));
+    assertEquals(Collections.singletonList(3), readIds(table));
+  }
+
+  @Test
+  void testFileLevelExpirationKeepsEqualityMultiFileAndUnknownTargetDeletes() throws IOException {
+    Table table = createTable();
+    DataFile expiredA = appendDataFile(table, record(1, 100L), record(2, 200L));
+    DataFile expiredB = appendDataFile(table, record(3, 100L), record(4, 200L));
+    appendDataFile(table, record(5, 100L), record(6, 9000L));
+
+    DeleteFile singleFileDelete = writePositionDeleteWithFullBounds(table, expiredA, 0);
+    DeleteFile multiFileDelete = writeMultiFilePositionDelete(table, expiredA, 1, expiredB, 0);
+    DeleteFile truncatedBoundsDelete = writePositionDelete(table, expiredA, 0);
+    DeleteFile missingBoundsDelete = writePositionDeleteWithoutBounds(table, expiredA, 0);
+    DeleteFile equalityDelete = writeEqualityDelete(table, 6);
+    assertNull(ContentFileUtil.referencedDataFileLocation(multiFileDelete));
+    assertNull(ContentFileUtil.referencedDataFileLocation(truncatedBoundsDelete));
+    assertNull(ContentFileUtil.referencedDataFileLocation(missingBoundsDelete));
+
+    table
+        .newRowDelta()
+        .addDeletes(singleFileDelete)
+        .addDeletes(multiFileDelete)
+        .addDeletes(truncatedBoundsDelete)
+        .addDeletes(missingBoundsDelete)
+        .addDeletes(equalityDelete)
+        .commit();
+
+    Map<String, String> summary = expireFilesOlderThan(table, 1001L);
+
+    assertEquals("2", summary.get("expired-data-files-cleaned"));
+    assertEquals("1", summary.get("expired-delete-files-cleaned"));
+    Set<String> expectedRetainedDeletes =
+        new HashSet<>(
+            Arrays.asList(
+                multiFileDelete.location(),
+                truncatedBoundsDelete.location(),
+                missingBoundsDelete.location(),
+                equalityDelete.location()));
+    assertEquals(expectedRetainedDeletes, liveDeleteFileLocations(table));
+    assertEquals(Collections.singletonList(5), readIds(table));
+  }
+
+  @Test
+  void testFileLevelExpirationKeepsSingleFilePositionDeleteWhenDataDeleteFails()
+      throws IOException {
+    Table table = createTable();
+    DataFile expired = appendDataFile(table, record(1, 100L), record(2, 200L));
+    DeleteFile expiredDelete = writePositionDeleteWithFullBounds(table, expired, 1);
+    table.newRowDelta().addDeletes(expiredDelete).commit();
+
+    Table spyTable = spy(table);
+    DeleteFiles failingDelete = spy(table.newDelete());
+    doThrow(new RuntimeException("simulated delete failure")).when(failingDelete).commit();
+    when(spyTable.newDelete()).thenReturn(failingDelete);
+
+    assertThrows(RuntimeException.class, () -> expireFilesOlderThan(spyTable, 1001L));
+
+    verify(spyTable, never()).newRewrite();
+    table.refresh();
+    assertEquals(Collections.singleton(expiredDelete.location()), liveDeleteFileLocations(table));
+    assertEquals(Collections.singletonList(1), readIds(table));
+  }
+
+  @Test
+  void testKeyedTableFileLevelExpirationRemovesSingleFilePositionDelete() throws IOException {
+    Table baseIceberg = createTable("keyed-base");
+    Table changeIceberg = createTable("keyed-change");
+    TableIdentifier tableId =
+        TableIdentifier.of("test_catalog", "test_database", "test_keyed_table");
+    AuthenticatedFileIO fileIO =
+        AuthenticatedFileIOs.buildAdaptIcebergFileIO(TableMetaStore.EMPTY, baseIceberg.io());
+    BasicKeyedTable keyedTable =
+        new BasicKeyedTable(
+            tempDir.resolve("keyed").toString(),
+            PrimaryKeySpec.builderFor(SCHEMA).addColumn("id").build(),
+            new BasicKeyedTable.BaseInternalTable(
+                tableId, baseIceberg, fileIO, Collections.emptyMap()),
+            new BasicKeyedTable.ChangeInternalTable(
+                tableId, changeIceberg, fileIO, Collections.emptyMap()));
+
+    DataFile expired = appendDataFile(baseIceberg, record(1, 100L), record(2, 200L));
+    DataFile retained = appendDataFile(baseIceberg, record(3, 100L), record(4, 9000L));
+    DeleteFile expiredDelete = writePositionDeleteWithFullBounds(baseIceberg, expired, 1);
+    DeleteFile retainedDelete = writePositionDeleteWithFullBounds(baseIceberg, retained, 1);
+    baseIceberg.newRowDelta().addDeletes(expiredDelete).addDeletes(retainedDelete).commit();
+
+    DataExpirationConfig config = fileLevelExpirationConfig();
+    Map<String, String> summary =
+        new MixedTableMaintainer(keyedTable, mock(TableMaintainerContext.class))
+            .expireDataFrom(config, Instant.ofEpochMilli(1001L));
+    baseIceberg.refresh();
+
+    assertEquals("1", summary.get("expired-data-files-cleaned"));
+    assertEquals("1", summary.get("expired-delete-files-cleaned"));
+    assertEquals(
+        Collections.singleton(retainedDelete.location()), liveDeleteFileLocations(baseIceberg));
+    assertEquals(Collections.singletonList(3), readIds(baseIceberg));
+  }
+
   private Table createTable() {
+    return createTable("table");
+  }
+
+  private Table createTable(String name) {
     return new HadoopTables(new Configuration())
         .create(
             SCHEMA,
             PartitionSpec.unpartitioned(),
             Collections.singletonMap(TableProperties.FORMAT_VERSION, "2"),
-            tempDir.resolve("table").toString());
+            tempDir.resolve(name).toString());
   }
 
   private static Record record(int id, long ts) {
@@ -181,20 +342,107 @@ class TestIcebergTableMaintainer {
     return writer.toDeleteFile();
   }
 
-  private static void expireFilesOlderThan(Table table, long timestampMillis) {
-    DataExpirationConfig config =
-        new DataExpirationConfig()
-            .setExpirationField("ts")
-            .setExpirationLevel(DataExpirationConfig.ExpireLevel.FILE)
-            .setRetentionTime(0L)
-            .setDateTimePattern("yyyy-MM-dd")
-            .setNumberDateFormat("TIMESTAMP_MS");
-    new IcebergTableMaintainer(
-            table,
-            TableIdentifier.of("test_catalog", "test_database", "test_table"),
-            mock(TableMaintainerContext.class))
-        .expireDataFrom(config, Instant.ofEpochMilli(timestampMillis));
+  private static DeleteFile writePositionDeleteWithFullBounds(
+      Table table, DataFile dataFile, long position) throws IOException {
+    PositionDeleteWriter<Record> writer =
+        Parquet.writeDeletes(newOutputFile(table).encryptingOutputFile())
+            .withSpec(table.spec())
+            .metricsConfig(MetricsConfig.forPositionDelete(table))
+            .overwrite()
+            .buildPositionWriter();
+    try (PositionDeleteWriter<Record> closeable = writer) {
+      closeable.write(PositionDelete.<Record>create().set(dataFile.path(), position, null));
+    }
+    return writer.toDeleteFile();
+  }
+
+  private static DeleteFile writePositionDeleteWithReferencedDataFile(
+      Table table, DataFile dataFile, long position) throws IOException {
+    DeleteFile written = writePositionDelete(table, dataFile, position);
+    return FileMetadata.deleteFileBuilder(table.spec())
+        .ofPositionDeletes()
+        .withPath(written.location())
+        .withFormat(FileFormat.PARQUET)
+        .withFileSizeInBytes(written.fileSizeInBytes())
+        .withRecordCount(written.recordCount())
+        .withReferencedDataFile(dataFile.location())
+        .build();
+  }
+
+  private static DeleteFile writePositionDeleteWithoutBounds(
+      Table table, DataFile dataFile, long position) throws IOException {
+    DeleteFile written = writePositionDelete(table, dataFile, position);
+    return FileMetadata.deleteFileBuilder(table.spec())
+        .ofPositionDeletes()
+        .withPath(written.location())
+        .withFormat(FileFormat.PARQUET)
+        .withFileSizeInBytes(written.fileSizeInBytes())
+        .withMetrics(new Metrics(written.recordCount(), null, null, null, null, null, null))
+        .build();
+  }
+
+  private static DeleteFile writeMultiFilePositionDelete(
+      Table table, DataFile firstFile, long firstPos, DataFile secondFile, long secondPos)
+      throws IOException {
+    PositionDeleteWriter<Record> writer =
+        Parquet.writeDeletes(newOutputFile(table).encryptingOutputFile())
+            .withSpec(table.spec())
+            .metricsConfig(MetricsConfig.forPositionDelete(table))
+            .overwrite()
+            .buildPositionWriter();
+    try (PositionDeleteWriter<Record> closeable = writer) {
+      closeable.write(PositionDelete.<Record>create().set(firstFile.path(), firstPos, null));
+      closeable.write(PositionDelete.<Record>create().set(secondFile.path(), secondPos, null));
+    }
+    return writer.toDeleteFile();
+  }
+
+  private static DeleteFile writeEqualityDelete(Table table, int id) throws IOException {
+    Schema deleteSchema = SCHEMA.select("id");
+    EqualityDeleteWriter<Record> writer =
+        new GenericAppenderFactory(SCHEMA, table.spec(), new int[] {1}, deleteSchema, null)
+            .newEqDeleteWriter(newOutputFile(table), FileFormat.PARQUET, null);
+    Record deleteRecord = GenericRecord.create(deleteSchema);
+    deleteRecord.setField("id", id);
+    try (EqualityDeleteWriter<Record> closeable = writer) {
+      closeable.write(deleteRecord);
+    }
+    return writer.toDeleteFile();
+  }
+
+  private static DataExpirationConfig fileLevelExpirationConfig() {
+    return new DataExpirationConfig()
+        .setExpirationField("ts")
+        .setExpirationLevel(DataExpirationConfig.ExpireLevel.FILE)
+        .setRetentionTime(0L)
+        .setDateTimePattern("yyyy-MM-dd")
+        .setNumberDateFormat("TIMESTAMP_MS");
+  }
+
+  private static Map<String, String> expireFilesOlderThan(Table table, long timestampMillis) {
+    DataExpirationConfig config = fileLevelExpirationConfig();
+    Map<String, String> summary =
+        new IcebergTableMaintainer(
+                table,
+                TableIdentifier.of("test_catalog", "test_database", "test_table"),
+                mock(TableMaintainerContext.class))
+            .expireDataFrom(config, Instant.ofEpochMilli(timestampMillis));
     table.refresh();
+    return summary;
+  }
+
+  private static Set<String> liveDeleteFileLocations(Table table) throws IOException {
+    Set<String> locations = new HashSet<>();
+    TableEntriesScan scan =
+        TableEntriesScan.builder(table)
+            .includeFileContent(FileContent.POSITION_DELETES, FileContent.EQUALITY_DELETES)
+            .build();
+    try (CloseableIterable<IcebergFileEntry> entries = scan.entries()) {
+      for (IcebergFileEntry entry : entries) {
+        locations.add(entry.getFile().location());
+      }
+    }
+    return locations;
   }
 
   private static List<Integer> readIds(Table table) throws IOException {
