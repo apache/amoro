@@ -71,6 +71,13 @@ proxy: {
 
 In the `amoro-web` directory, run `pnpm build` to prepare the dashboard for deployment.
 
+The build also runs the frontend regression tests. Run `pnpm test:login-recovery` to
+check dashboard session recovery independently.
+
+From the repository root, run `./mvnw test -pl amoro-web -Dtest=TestRequestLoginRecovery`
+to run the same suite through Maven. The `skip-dashboard-build` profile skips both
+frontend provisioning and this Node-dependent test.
+
 ## Top Level Directory Structure
 
 ```
