@@ -405,6 +405,41 @@ Only dashboard-managed optimizers can be released here. **Release** is disabled 
 
 The screenshots show the English dashboard in `1.0.0-SNAPSHOT` at commit `7e9a5ca`.
 
+#### Releasing optimizers on YARN
+
+For Spark on YARN and Flink in `yarn-application` or `yarn-per-job` mode, AMS
+checks the application in ResourceManager before release and waits for
+`FINISHED`, `FAILED`, or `KILLED` before reporting success. A shared Flink
+session stays running when AMS cancels an optimizer job.
+
+The AMS host needs the Hadoop configuration and permissions to check and stop
+the application. AMS runs `$HADOOP_YARN_HOME/bin/yarn` when `HADOOP_YARN_HOME`
+is set. Otherwise it uses `$HADOOP_HOME/bin/yarn` or, if neither is set,
+`yarn` from `PATH`.
+
+For Spark, the registered `job-id` takes precedence. Without it, AMS checks the
+saved YARN application ID and the application name used at submission against
+ResourceManager. Older records without a saved name require the default name
+`amoro-spark-optimizer-<resource-id>`. AMS cannot safely infer a custom name
+from the current container configuration.
+
+In Spark client mode, AMS attempts to stop the original driver when it can
+verify the local process. For an older client without a recorded driver identity,
+or one started on a different AMS host, AMS logs a warning after confirming the
+YARN application is terminal. Check the driver separately on its original host.
+
+A Spark YARN submission that never registered or whose registration expired can
+be released using the authenticated
+`DELETE /api/ams/v1/optimize/optimizers/<resource-id>` endpoint.
+Pass the AMS resource ID. The submission log includes both the AMS resource ID
+and the YARN application ID. If the optimizer registers before AMS can delete
+the resource, refresh and retry.
+
+The YARN command timeout is 60 seconds for Spark. Flink uses
+`flink-client-timeout-second` (default 30 seconds). Spark client shutdown
+has a separate `shutdown-timeout-ms` allowance plus 15 seconds. If the request
+times out, check the driver and ResourceManager before retrying.
+
 ### Deploy external optimizer
 
 You can submit optimizer in your own Flink task development platform or local Flink environment with the following configuration. The main parameters include:

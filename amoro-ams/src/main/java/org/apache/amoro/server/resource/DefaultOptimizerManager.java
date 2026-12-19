@@ -90,6 +90,29 @@ public class DefaultOptimizerManager extends PersistentBase implements Optimizer
   }
 
   @Override
+  public void deleteUnregisteredOptimizerResource(String resourceId) {
+    Resource resource = getResource(resourceId);
+    Preconditions.checkState(
+        resource != null,
+        "Optimizer resource %s changed during release; refresh and retry",
+        resourceId);
+    // Registration locks this group before it checks the resource and inserts the optimizer.
+    long deleted =
+        updateAs(
+            ResourceMapper.class,
+            mapper -> {
+              String group = mapper.selectResourceGroupNameForUpdate(resource.getGroupName());
+              return group == null
+                  ? 0
+                  : mapper.deleteUnregisteredOptimizerResource(resourceId, group);
+            });
+    Preconditions.checkState(
+        deleted == 1,
+        "Optimizer resource %s changed during release; refresh and retry",
+        resourceId);
+  }
+
+  @Override
   public void createResourceGroup(ResourceGroup resourceGroup) {
     doAs(ResourceMapper.class, mapper -> mapper.insertResourceGroup(resourceGroup));
   }

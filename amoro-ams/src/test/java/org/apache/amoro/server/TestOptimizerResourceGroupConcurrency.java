@@ -20,7 +20,10 @@ package org.apache.amoro.server;
 
 import org.apache.amoro.api.OptimizerRegisterInfo;
 import org.apache.amoro.exception.ObjectNotExistsException;
+import org.apache.amoro.resource.Resource;
 import org.apache.amoro.resource.ResourceGroup;
+import org.apache.amoro.resource.ResourceType;
+import org.apache.amoro.server.persistence.NestedSqlSession;
 import org.apache.amoro.server.persistence.SqlSessionFactoryProvider;
 import org.apache.amoro.server.persistence.mapper.OptimizerMapper;
 import org.apache.amoro.server.persistence.mapper.ResourceMapper;
@@ -157,6 +160,118 @@ public class TestOptimizerResourceGroupConcurrency extends AMSServiceTestBase {
         cleanGroup(groupName);
       }
     }
+  }
+
+  @Test(timeout = 30_000)
+  public void testRegistrationFirstPreservesSparkYarnResource() throws Exception {
+    String groupName = "yr-first-" + UUID.randomUUID();
+    createGroup(groupName);
+    OptimizerRegisterInfo info = createSparkYarnResource(groupName);
+    String id = info.getResourceId();
+    CountDownLatch deletionStarted = new CountDownLatch(1);
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+
+    try {
+      Future<?> deletion;
+      try (NestedSqlSession registration = NestedSqlSession.openSession(() -> openSession(false))) {
+        optimizingService().authenticate(info);
+        deletion =
+            executor.submit(
+                () -> {
+                  deletionStarted.countDown();
+                  optimizerManager().deleteUnregisteredOptimizerResource(id);
+                });
+        Assertions.assertTrue(deletionStarted.await(COMPLETION_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+        Assertions.assertThrows(
+            TimeoutException.class,
+            () -> deletion.get(BLOCKED_ASSERTION_TIMEOUT_MS, TimeUnit.MILLISECONDS));
+        registration.commit();
+      }
+
+      ExecutionException failure =
+          Assertions.assertThrows(
+              ExecutionException.class,
+              () -> deletion.get(COMPLETION_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+      Assertions.assertTrue(failure.getCause().getMessage().contains("changed during release"));
+      Assertions.assertNotNull(optimizerManager().getResource(id));
+      Assertions.assertEquals(
+          id, optimizerManager().listOptimizers(groupName).get(0).getResourceId());
+    } finally {
+      shutdown(executor);
+      optimizerManager().deleteOptimizerAndResource(groupName, id);
+      cleanGroup(groupName);
+    }
+  }
+
+  @Test(timeout = 30_000)
+  public void testDeletionFirstRejectsLateSparkYarnRegistration() throws Exception {
+    String groupName = "yd-first-" + UUID.randomUUID();
+    createGroup(groupName);
+    OptimizerRegisterInfo info = createSparkYarnResource(groupName);
+    String id = info.getResourceId();
+    CountDownLatch registrationStarted = new CountDownLatch(1);
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+
+    try {
+      Future<String> registration;
+      try (NestedSqlSession deletion = NestedSqlSession.openSession(() -> openSession(false))) {
+        optimizerManager().deleteUnregisteredOptimizerResource(id);
+        registration =
+            executor.submit(
+                () -> {
+                  registrationStarted.countDown();
+                  return optimizingService().authenticate(info);
+                });
+        Assertions.assertTrue(
+            registrationStarted.await(COMPLETION_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+        Assertions.assertThrows(
+            TimeoutException.class,
+            () -> registration.get(BLOCKED_ASSERTION_TIMEOUT_MS, TimeUnit.MILLISECONDS));
+        deletion.commit();
+      }
+
+      ExecutionException failure =
+          Assertions.assertThrows(
+              ExecutionException.class,
+              () -> registration.get(COMPLETION_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+      Assertions.assertInstanceOf(ObjectNotExistsException.class, failure.getCause());
+      Assertions.assertNull(optimizerManager().getResource(id));
+      Assertions.assertTrue(optimizerManager().listOptimizers(groupName).isEmpty());
+    } finally {
+      shutdown(executor);
+      optimizerManager().deleteOptimizerAndResource(groupName, id);
+      cleanGroup(groupName);
+    }
+  }
+
+  @Test
+  public void testSparkYarnCanRetryRegistrationAfterResourceIsSaved() {
+    String groupName = "yr-retry-" + UUID.randomUUID();
+    createGroup(groupName);
+    Resource resource = new Resource.Builder("local", groupName, ResourceType.OPTIMIZER).build();
+    OptimizerRegisterInfo info = buildRegisterInfo(groupName);
+    info.setResourceId(resource.getResourceId());
+    info.getProperties().put(Resource.PROPERTY_JOB_ID, "application_1700000000000_0001");
+
+    try {
+      Assertions.assertThrows(
+          ObjectNotExistsException.class, () -> optimizingService().authenticate(info));
+      optimizerManager().createResource(resource);
+      Assertions.assertNotNull(optimizingService().authenticate(info));
+      Assertions.assertEquals(1, optimizerManager().listOptimizers(groupName).size());
+    } finally {
+      optimizerManager().deleteOptimizerAndResource(groupName, resource.getResourceId());
+      cleanGroup(groupName);
+    }
+  }
+
+  private OptimizerRegisterInfo createSparkYarnResource(String groupName) {
+    Resource resource = new Resource.Builder("local", groupName, ResourceType.OPTIMIZER).build();
+    optimizerManager().createResource(resource);
+    OptimizerRegisterInfo info = buildRegisterInfo(groupName);
+    info.setResourceId(resource.getResourceId());
+    info.getProperties().put(Resource.PROPERTY_JOB_ID, "application_1700000000000_0001");
+    return info;
   }
 
   private void createGroup(String groupName) {

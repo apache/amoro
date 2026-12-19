@@ -63,6 +63,27 @@ public abstract class AbstractOptimizerContainer implements InternalResourceCont
     resource.getProperties().putAll(startupStats);
   }
 
+  /** Dedicated YARN applications require synchronous confirmation from ResourceManager. */
+  public boolean isYarn() {
+    return false;
+  }
+
+  public void releaseOptimizer(Resource resource, Map<String, String> registration) {
+    if (isYarn()) {
+      // Only job-id comes from registration. Neither group defaults nor a heartbeat can
+      // supply or replace the application and driver identities recorded at submission.
+      String jobId = registration.get(Resource.PROPERTY_JOB_ID);
+      if (jobId == null) {
+        resource.getProperties().remove(Resource.PROPERTY_JOB_ID);
+      } else {
+        resource.getProperties().put(Resource.PROPERTY_JOB_ID, jobId);
+      }
+    } else {
+      resource.getProperties().putAll(registration);
+    }
+    releaseResource(resource);
+  }
+
   protected abstract Map<String, String> doScaleOut(Resource resource);
 
   protected String getOptimizingUri(Map<String, String> resourceProperties) {
