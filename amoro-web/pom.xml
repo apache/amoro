@@ -36,6 +36,7 @@
         <node.version>v22.23.2</node.version>
         <pnpm.version>9.6.0</pnpm.version>
         <maven-frontend-plugin.version>1.12.0</maven-frontend-plugin.version>
+        <skip.dashboard.build>false</skip.dashboard.build>
     </properties>
 
     <build>
@@ -73,6 +74,9 @@
                 <groupId>com.github.eirslett</groupId>
                 <artifactId>frontend-maven-plugin</artifactId>
                 <version>${maven-frontend-plugin.version}</version>
+                <configuration>
+                    <skip>${skip.dashboard.build}</skip>
+                </configuration>
                 <executions>
                     <execution>
                         <id>install node and pnpm</id>
@@ -119,6 +123,16 @@
 
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <systemPropertyVariables>
+                        <skip.dashboard.build>${skip.dashboard.build}</skip.dashboard.build>
+                    </systemPropertyVariables>
+                </configuration>
+            </plugin>
+
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-clean-plugin</artifactId>
                 <configuration>
                     <filesets>
@@ -139,19 +153,9 @@
     <profiles>
         <profile>
             <id>skip-dashboard-build</id>
-            <build>
-                <pluginManagement>
-                    <plugins>
-                        <plugin>
-                            <groupId>com.github.eirslett</groupId>
-                            <artifactId>frontend-maven-plugin</artifactId>
-                            <configuration>
-                                <skip>true</skip>
-                            </configuration>
-                        </plugin>
-                    </plugins>
-                </pluginManagement>
-            </build>
+            <properties>
+                <skip.dashboard.build>true</skip.dashboard.build>
+            </properties>
         </profile>
     </profiles>
 </project>
