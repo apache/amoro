@@ -77,7 +77,7 @@ export default defineComponent({
 
     const sqlResultHeight = ref<number>(476)
 
-    const bgcMap: IMap<string> = shallowReactive(debugResultBgcMap)
+    const bgcMap = shallowReactive<IMap<string>>({ ...debugResultBgcMap })
     const storageSqlSourceKey = 'easylake-sql-source'
     const storageUseCatalogKey = 'easylake-use-catalog'
 

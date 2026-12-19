@@ -353,7 +353,8 @@ onMounted(() => {
           </a-breadcrumb>
         </a-col>
         <a-col :span="6">
-          <a-button v-if="writable"
+          <a-button
+            v-if="writable"
             v-model:disabled="cancelDisabled" type="primary" class="g-mb-16" style="float: right"
             @click="cancel"
           >

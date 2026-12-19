@@ -17,7 +17,8 @@
   */
 
 import type { RouteRecordRaw } from 'vue-router'
-import { createRouter, createWebHashHistory  } from 'vue-router'
+import { createRouter, createWebHashHistory } from 'vue-router'
+
 const SwaggerUI = () => import('@/components/SwaggerUI.vue')
 const Home = () => import('@/views/Home.vue')
 const Page404 = () => import('@/views/404.vue')
@@ -115,7 +116,7 @@ const routes: Array<RouteRecordRaw> = [
     path: '/:pathMatch(.*)*',
     name: 'Page404',
     component: Page404,
-  }
+  },
 ]
 
 const router = createRouter({

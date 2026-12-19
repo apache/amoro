@@ -140,7 +140,7 @@ export default defineComponent({
 </script>
 
 <template>
-  <div class="page-scroll" ref="pageScrollRef">
+  <div ref="pageScrollRef" class="page-scroll">
     <div class="border-wrap">
       <div class="resource-wrap">
         <div class="content">
