@@ -58,7 +58,7 @@ const columns = computed(() => [
 
 const pagination = reactive(usePagination())
 const dataSource = ref<IOptimizeTableItem[]>([])
-const optimizerGroup = ref<ILableAndValue>()
+const optimizerGroup = ref<string>()
 const actions = ref<string[]>()
 const dbSearchInput = ref<ILableAndValue>()
 const tableSearchInput = ref<ILableAndValue>()
