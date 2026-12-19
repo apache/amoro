@@ -14,3 +14,9 @@
 -- limitations under the License.
 
 ALTER TABLE database_metadata ADD COLUMN properties CLOB(64m);
+
+-- Recompute table_count of database_metadata, which tables of other catalogs could change
+UPDATE database_metadata SET table_count = (
+    SELECT COUNT(*) FROM table_identifier
+    WHERE table_identifier.catalog_name = database_metadata.catalog_name
+    AND table_identifier.db_name = database_metadata.db_name);
