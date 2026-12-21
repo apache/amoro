@@ -224,7 +224,6 @@ public class AmoroServiceContainer {
     startRestServices();
     if (IS_MASTER_SLAVE_MODE) {
       bucketAssignStore = createBucketAssignStore();
-      // The node identity comes from the configuration, not from the HA container.
       selfServerInfo = BucketAssignStoreFactory.buildSelfServerInfo(serviceConfig);
       // The optimizing service must be up before this node becomes discoverable, otherwise the
       // leader could assign buckets to a node that cannot serve them yet.

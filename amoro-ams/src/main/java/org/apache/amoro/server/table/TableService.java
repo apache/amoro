@@ -31,10 +31,9 @@ public interface TableService extends TableRuntimeHandler {
 
   void dispose();
 
-  /** Starts the tasks that only the leader runs, such as discovering new tables. */
   void startLeaderTasks();
 
-  /** Stops the leader-exclusive tasks. {@link #startLeaderTasks()} may be called again later. */
+  /** {@link #startLeaderTasks()} may be called again afterwards. */
   void stopLeaderTasks();
 
   void onTableCreated(InternalCatalog catalog, ServerTableIdentifier identifier);

@@ -100,7 +100,7 @@ public class DefaultTableService extends PersistentBase implements TableService 
   private final CatalogManager catalogManager;
   private final TableRuntimeFactory tableRuntimeFactory;
 
-  /** Identity of this node in the bucket assignment store. Null outside master-slave mode. */
+  /** Null outside master-slave mode. */
   private final AmsServerInfo selfServerInfo;
 
   /** Non-null only in master-slave mode, where tables are sharded by bucket. */
@@ -109,10 +109,7 @@ public class DefaultTableService extends PersistentBase implements TableService 
   private RuntimeHandlerChain headHandler;
   private ExecutorService tableExplorerExecutors;
 
-  /** The periodic table exploration task, non-null while leader tasks are running. */
   private ScheduledFuture<?> tableExplorerTask;
-
-  /** Whether the leader-exclusive tasks are currently running on this node. */
   private volatile boolean leaderTasksRunning = false;
 
   // Master-slave mode related fields
@@ -361,8 +358,7 @@ public class DefaultTableService extends PersistentBase implements TableService 
   }
 
   /**
-   * Starts the leader-exclusive tasks, i.e. the periodic table exploration. May be called again
-   * after {@link #stopLeaderTasks()}.
+   * Starts the periodic table exploration. May be called again after {@link #stopLeaderTasks()}.
    */
   @Override
   public synchronized void startLeaderTasks() {
