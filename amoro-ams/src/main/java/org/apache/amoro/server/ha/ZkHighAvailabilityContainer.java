@@ -222,26 +222,6 @@ public class ZkHighAvailabilityContainer implements HighAvailabilityContainer, L
     return leaderLatch.hasLeadership();
   }
 
-  /**
-   * Get the current node's table service server info.
-   *
-   * @return The current node's server info, null if HA is not enabled
-   */
-  public AmsServerInfo getTableServiceServerInfo() {
-    return tableServiceServerInfo;
-  }
-
-  /**
-   * Get the current node's optimizing service server info. ZK-registered node data uses this info,
-   * so bucket-assignment lookups must use the same port.
-   *
-   * @return The current node's optimizing service server info, null if HA is not enabled
-   */
-  @Override
-  public AmsServerInfo getOptimizingServiceServerInfo() {
-    return optimizingServiceServerInfo;
-  }
-
   private void createPathIfNeeded(String path) throws Exception {
     try {
       zkClient.create().creatingParentsIfNeeded().withMode(CreateMode.PERSISTENT).forPath(path);

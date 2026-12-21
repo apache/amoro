@@ -33,7 +33,6 @@ import org.apache.amoro.server.catalog.CatalogManager;
 import org.apache.amoro.server.catalog.ExternalCatalog;
 import org.apache.amoro.server.catalog.InternalCatalog;
 import org.apache.amoro.server.catalog.ServerCatalog;
-import org.apache.amoro.server.ha.HighAvailabilityContainer;
 import org.apache.amoro.server.manager.MetricManager;
 import org.apache.amoro.server.optimizing.OptimizingStatus;
 import org.apache.amoro.server.persistence.BucketIdCount;
@@ -73,6 +72,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -99,11 +99,28 @@ public class DefaultTableService extends PersistentBase implements TableService 
   private final Configurations serverConfiguration;
   private final CatalogManager catalogManager;
   private final TableRuntimeFactory tableRuntimeFactory;
-  private final HighAvailabilityContainer haContainer;
+
+  /** Identity of this node in the bucket assignment store. Null outside master-slave mode. */
+  private final AmsServerInfo selfServerInfo;
+
+  /**
+   * Bucket assignment store, non-null only in master-slave mode. Its presence is the only signal
+   * this service uses to decide whether tables are sharded by bucket.
+   */
   private final BucketAssignStore bucketAssignStore;
-  private final boolean isMasterSlaveMode;
+
   private RuntimeHandlerChain headHandler;
   private ExecutorService tableExplorerExecutors;
+
+  /** The periodic table exploration task, non-null while leader tasks are running. */
+  private ScheduledFuture<?> tableExplorerTask;
+
+  /**
+   * Whether this node currently runs the leader-exclusive tasks. It mirrors {@link
+   * #startLeaderTasks()}/{@link #stopLeaderTasks()} instead of asking the HA container, so that the
+   * table service does not depend on how leadership is implemented.
+   */
+  private volatile boolean leaderTasksRunning = false;
 
   // Master-slave mode related fields
   private ScheduledExecutorService bucketTableSyncScheduler;
@@ -138,11 +155,19 @@ public class DefaultTableService extends PersistentBase implements TableService 
     this(configuration, catalogManager, tableRuntimeFactory, null, null);
   }
 
+  /**
+   * Creates a table service.
+   *
+   * @param selfServerInfo identity of this node in the {@code bucketAssignStore}; required together
+   *     with {@code bucketAssignStore} in master-slave mode
+   * @param bucketAssignStore the bucket assignment store, or null when tables are not sharded by
+   *     bucket
+   */
   public DefaultTableService(
       Configurations configuration,
       CatalogManager catalogManager,
       TableRuntimeFactory tableRuntimeFactory,
-      HighAvailabilityContainer haContainer,
+      AmsServerInfo selfServerInfo,
       BucketAssignStore bucketAssignStore) {
     this.catalogManager = catalogManager;
     this.externalCatalogRefreshingInterval =
@@ -150,9 +175,8 @@ public class DefaultTableService extends PersistentBase implements TableService 
     this.serverConfiguration = configuration;
     this.tableRuntimeFactory = tableRuntimeFactory;
     this.tableRuntimeFactory.withTableLoader(this::loadTable);
-    this.haContainer = haContainer;
+    this.selfServerInfo = selfServerInfo;
     this.bucketAssignStore = bucketAssignStore;
-    this.isMasterSlaveMode = configuration.getBoolean(AmoroManagementConf.HA_USE_MASTER_SLAVE_MODE);
     this.bucketTableSyncInterval =
         configuration.get(AmoroManagementConf.HA_BUCKET_TABLE_SYNC_INTERVAL).toMillis();
   }
@@ -215,7 +239,7 @@ public class DefaultTableService extends PersistentBase implements TableService 
     checkNotStarted();
 
     List<TableRuntimeMeta> tableRuntimeMetaList;
-    if (isMasterSlaveMode && haContainer != null && bucketAssignStore != null) {
+    if (bucketAssignStore != null) {
       // In master-slave mode, load only tables assigned to this node
       try {
         updateAssignedBucketIds();
@@ -306,19 +330,9 @@ public class DefaultTableService extends PersistentBase implements TableService 
                   .build());
     }
     initialized.complete(true);
-    tableExplorerScheduler.scheduleAtFixedRate(
-        () -> {
-          try {
-            exploreTableRuntimes();
-          } catch (Throwable e) {
-            LOG.error("Failed to explore table runtimes, retry in the next cycle", e);
-          }
-        },
-        0,
-        externalCatalogRefreshingInterval,
-        TimeUnit.MILLISECONDS);
+    // Table exploration is a leader-exclusive task and is scheduled by startLeaderTasks().
 
-    if (isMasterSlaveMode && haContainer != null && bucketAssignStore != null) {
+    if (bucketAssignStore != null) {
       // In master-slave mode, start periodic sync for assigned bucket tables
       // Delay the first sync to allow AmsAssignService to assign bucketIds first
       bucketTableSyncScheduler =
@@ -362,8 +376,60 @@ public class DefaultTableService extends PersistentBase implements TableService 
     return catalogManager.loadTable(identifier.getIdentifier());
   }
 
+  /**
+   * Starts the tasks that only the leader runs: the periodic table exploration. Called every time
+   * this node becomes the leader, including after it lost and regained leadership, so it must be
+   * callable again after {@link #stopLeaderTasks()}.
+   */
+  @Override
+  public synchronized void startLeaderTasks() {
+    checkStarted();
+    if (isLeaderTaskScheduled()) {
+      return;
+    }
+    leaderTasksRunning = true;
+    // The scheduler itself is kept alive; only the periodic task is tracked and cancelled in
+    // stopLeaderTasks(), because a shutdown scheduler cannot be reused after a re-election.
+    tableExplorerTask =
+        tableExplorerScheduler.scheduleAtFixedRate(
+            () -> {
+              try {
+                exploreTableRuntimes();
+              } catch (Throwable e) {
+                LOG.error("Failed to explore table runtimes, retry in the next cycle", e);
+              }
+            },
+            0,
+            externalCatalogRefreshingInterval,
+            TimeUnit.MILLISECONDS);
+    LOG.info(
+        "Leader table explorer started with interval {} ms", externalCatalogRefreshingInterval);
+  }
+
+  /** Stops the leader-exclusive tasks. An exploration that is already running is left to finish. */
+  @Override
+  public synchronized void stopLeaderTasks() {
+    leaderTasksRunning = false;
+    if (tableExplorerTask != null) {
+      tableExplorerTask.cancel(false);
+      tableExplorerTask = null;
+      LOG.info("Leader table explorer stopped");
+    }
+  }
+
+  private boolean isLeaderTaskScheduled() {
+    return tableExplorerTask != null && !tableExplorerTask.isCancelled();
+  }
+
   @Override
   public void dispose() {
+    synchronized (this) {
+      leaderTasksRunning = false;
+      if (tableExplorerTask != null) {
+        tableExplorerTask.cancel(false);
+        tableExplorerTask = null;
+      }
+    }
     tableExplorerScheduler.shutdown();
     if (bucketTableSyncScheduler != null) {
       bucketTableSyncScheduler.shutdown();
@@ -382,16 +448,15 @@ public class DefaultTableService extends PersistentBase implements TableService 
    * bucket assignments.
    */
   private void updateAssignedBucketIds() {
-    if (haContainer == null || bucketAssignStore == null) {
+    if (bucketAssignStore == null || selfServerInfo == null) {
       LOG.warn(
-          "No assigned bucket ids found. check if haContainer == null or bucketAssignStore == null");
+          "No assigned bucket ids found. check if bucketAssignStore and selfServerInfo are set");
       return;
     }
     try {
-      // Must use optimizingServiceServerInfo because AmsAssignService stores bucket assignments
-      // keyed by host:optimizingPort (the node key used in bucketAssignStore), not
-      // host:tableServicePort.
-      AmsServerInfo currentServerInfo = haContainer.getOptimizingServiceServerInfo();
+      // AmsAssignService stores bucket assignments keyed by the node identity that nodes used to
+      // register themselves in the store (host:optimizingPort), not host:tableServicePort.
+      AmsServerInfo currentServerInfo = selfServerInfo;
       if (currentServerInfo == null) {
         LOG.warn("Cannot get current server info, skip updating assigned bucketIds");
         return;
@@ -410,7 +475,7 @@ public class DefaultTableService extends PersistentBase implements TableService 
    * Sync tables for assigned bucket IDs. This method is called periodically in master-slave mode.
    */
   private void syncBucketTables() {
-    if (!isMasterSlaveMode || haContainer == null || bucketAssignStore == null) {
+    if (bucketAssignStore == null) {
       return;
     }
     try {
@@ -597,10 +662,7 @@ public class DefaultTableService extends PersistentBase implements TableService 
   @VisibleForTesting
   void exploreTableRuntimes() {
     // In master-slave mode (fully wired), only leader node should explore table runtimes
-    if (isMasterSlaveMode
-        && haContainer != null
-        && bucketAssignStore != null
-        && !haContainer.hasLeadership()) {
+    if (bucketAssignStore != null && !leaderTasksRunning) {
       LOG.debug("Not the leader node in master-slave mode, skip exploring table runtimes");
       return;
     }
@@ -644,7 +706,7 @@ public class DefaultTableService extends PersistentBase implements TableService 
     for (TableRuntime tableRuntime : tableRuntimeMap.values()) {
       if (!catalogNames.contains(tableRuntime.getTableIdentifier().getCatalog())) {
         // In master-slave mode, only dispose tables assigned to this node
-        if (isMasterSlaveMode && haContainer != null && bucketAssignStore != null) {
+        if (bucketAssignStore != null) {
           try {
             TableRuntimeMeta meta =
                 getAs(
@@ -882,8 +944,8 @@ public class DefaultTableService extends PersistentBase implements TableService 
     // In master-slave mode (fully wired), assign bucketId to the table if it's not assigned yet.
     // Only leader node should assign bucketIds; follower may still persist the table with null
     // bucketId (e.g. onTableCreated on follower), and leader will assign later via exploration.
-    if (isMasterSlaveMode && haContainer != null && bucketAssignStore != null) {
-      if (haContainer.hasLeadership()) {
+    if (bucketAssignStore != null) {
+      if (leaderTasksRunning) {
         TableRuntimeMeta existingMeta =
             getAs(
                 TableRuntimeMapper.class,
