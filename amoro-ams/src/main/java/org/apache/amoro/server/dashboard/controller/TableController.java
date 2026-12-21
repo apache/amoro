@@ -97,6 +97,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /** The controller that handles table requests. */
@@ -241,8 +242,12 @@ public class TableController {
     String amsUri = AmsUtil.getAMSThriftAddress(serviceConfig, Constants.THRIFT_TABLE_SERVICE_NAME);
     catalogMeta.putToCatalogProperties(CatalogMetaProperties.AMS_URI, amsUri);
     TableMetaStore tableMetaStore = CatalogUtil.buildMetaStore(catalogMeta);
-    // check whether catalog support MIXED_HIVE format.
+    // check whether catalog support HIVE and MIXED_HIVE format.
     Set<TableFormat> tableFormats = CatalogUtil.tableFormats(catalogMeta);
+    Preconditions.checkState(
+        tableFormats.contains(TableFormat.HIVE),
+        "Catalog %s does not support HIVE format",
+        catalog);
     Preconditions.checkState(
         tableFormats.contains(TableFormat.MIXED_HIVE),
         "Catalog %s does not support MIXED_HIVE format",
@@ -550,6 +555,10 @@ public class TableController {
         "catalog.database can not be empty in any element");
 
     ServerCatalog serverCatalog = catalogManager.getServerCatalog(catalog);
+    ctx.json(OkResponse.of(buildTableList(serverCatalog, db, keywords)));
+  }
+
+  public List<TableMeta> buildTableList(ServerCatalog serverCatalog, String db, String keywords) {
     Function<TableFormat, String> formatToType =
         format -> {
           if (format.equals(TableFormat.MIXED_HIVE) || format.equals(TableFormat.MIXED_ICEBERG)) {
@@ -582,27 +591,9 @@ public class TableController {
                   }
                 })
             .collect(Collectors.toList());
-    String catalogType = serverCatalog.getMetadata().getCatalogType();
-    if (catalogType.equals(CATALOG_TYPE_HIVE)) {
-      CatalogMeta catalogMeta = serverCatalog.getMetadata();
-      TableMetaStore tableMetaStore = CatalogUtil.buildMetaStore(catalogMeta);
-      HMSClientPool hmsClientPool =
-          new CachedHiveClientPool(tableMetaStore, catalogMeta.getCatalogProperties());
-
-      List<String> hiveTables = HiveTableUtil.getAllHiveTables(hmsClientPool, db);
-      Set<String> mixedHiveTables =
-          tables.stream().map(TableMeta::getName).collect(Collectors.toSet());
-      hiveTables.stream()
-          .filter(e -> !mixedHiveTables.contains(e))
-          .sorted(String::compareTo)
-          .forEach(e -> tables.add(new TableMeta(e, TableMeta.TableType.HIVE.toString())));
-    }
-
-    ctx.json(
-        OkResponse.of(
-            tables.stream()
-                .filter(t -> StringUtils.isBlank(keywords) || t.getName().contains(keywords))
-                .collect(Collectors.toList())));
+    return tables.stream()
+        .filter(t -> StringUtils.isBlank(keywords) || t.getName().contains(keywords))
+        .collect(Collectors.toList());
   }
 
   /**
@@ -614,11 +605,100 @@ public class TableController {
     String catalog = ctx.pathParam("catalog");
     String keywords = ctx.queryParam("keywords");
 
-    List<String> dbList =
-        catalogManager.getServerCatalog(catalog).listDatabases().stream()
-            .filter(item -> StringUtils.isBlank(keywords) || item.contains(keywords))
+    ServerCatalog serverCatalog = catalogManager.getServerCatalog(catalog);
+    ctx.json(OkResponse.of(buildDatabaseList(serverCatalog, keywords)));
+  }
+
+  /**
+   * Get all databases for configuring a catalog table filter.
+   *
+   * <p>The normal table browser honors {@code database-filter} and {@code table-filter}. This
+   * endpoint deliberately bypasses those filters so an administrator can select a table that is not
+   * currently visible and add it to the filter.
+   */
+  public void getTableFilterDatabaseList(Context ctx) {
+    String catalog = ctx.pathParam("catalog");
+    Preconditions.checkArgument(StringUtils.isNotBlank(catalog), "catalog can not be empty");
+    ctx.json(OkResponse.of(catalogManager.getServerCatalog(catalog).listDatabasesWithoutFilter()));
+  }
+
+  /**
+   * List unfiltered tables and their saved table-filter match state for one database.
+   *
+   * <p>Matching uses Java {@link Pattern}, as in normal catalog filtering. Combining discovery and
+   * matching in this database-scoped request avoids scanning the entire catalog when opening the
+   * selector. The catalog's configured table formats are preserved.
+   */
+  public void getTableFilterTableList(Context ctx) {
+    String catalog = ctx.pathParam("catalog");
+    String database = ctx.pathParam("db");
+    Preconditions.checkArgument(
+        StringUtils.isNotBlank(catalog) && StringUtils.isNotBlank(database),
+        "catalog.database can not be empty in any element");
+
+    ServerCatalog serverCatalog = catalogManager.getServerCatalog(catalog);
+    String tableFilter =
+        serverCatalog
+            .getMetadata()
+            .getCatalogProperties()
+            .get(CatalogMetaProperties.KEY_TABLE_FILTER);
+    Pattern pattern = StringUtils.isBlank(tableFilter) ? null : Pattern.compile(tableFilter);
+    List<TableFilterTable> tables =
+        serverCatalog.listTablesWithoutFilter(database).stream()
+            .map(table -> table.getIdentifier().getTableName())
+            .distinct()
+            .sorted()
+            .map(
+                tableName ->
+                    new TableFilterTable(
+                        tableName,
+                        pattern != null && pattern.matcher(database + "." + tableName).matches()))
             .collect(Collectors.toList());
-    ctx.json(OkResponse.of(dbList));
+    ctx.json(OkResponse.of(tables));
+  }
+
+  /** A table available in the selector and whether it matches the saved table filter. */
+  public static class TableFilterTable {
+    private final String name;
+    private final boolean matched;
+
+    public TableFilterTable(String name, boolean matched) {
+      this.name = name;
+      this.matched = matched;
+    }
+
+    public String getName() {
+      return name;
+    }
+
+    public boolean isMatched() {
+      return matched;
+    }
+  }
+
+  public List<String> buildDatabaseList(ServerCatalog serverCatalog, String keywords) {
+    List<String> databases =
+        CATALOG_TYPE_HIVE.equals(serverCatalog.getMetadata().getCatalogType())
+            ? listHmsCatalogDatabases(serverCatalog)
+            : serverCatalog.listDatabases();
+    return databases.stream()
+        .filter(item -> StringUtils.isBlank(keywords) || item.contains(keywords))
+        .collect(Collectors.toList());
+  }
+
+  /** Keeping only those holding tables of selected formats. */
+  private List<String> listHmsCatalogDatabases(ServerCatalog serverCatalog) {
+    return serverCatalog.listDatabases().stream()
+        .filter(
+            database -> {
+              try {
+                return !serverCatalog.listTables(database).isEmpty();
+              } catch (RuntimeException e) {
+                LOG.warn("Failed to list tables of database {}, keep it visible.", database, e);
+                return true;
+              }
+            })
+        .collect(Collectors.toList());
   }
 
   /**
