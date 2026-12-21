@@ -224,8 +224,7 @@ public class AmoroServiceContainer {
     startRestServices();
     if (IS_MASTER_SLAVE_MODE) {
       bucketAssignStore = createBucketAssignStore();
-      // The node identity comes from the configuration: the store does not depend on the HA
-      // container. The table service needs it to look up its own bucket assignments.
+      // The node identity comes from the configuration, not from the HA container.
       selfServerInfo = BucketAssignStoreFactory.buildSelfServerInfo(serviceConfig);
       // The optimizing service must be up before this node becomes discoverable, otherwise the
       // leader could assign buckets to a node that cannot serve them yet.
@@ -323,7 +322,6 @@ public class AmoroServiceContainer {
       } else {
         startOptimizingService();
       }
-      // Discovering new tables is leader-exclusive in both HA modes.
       tableService.startLeaderTasks();
       haState = HAState.LEADER;
     } catch (Exception e) {
@@ -343,8 +341,7 @@ public class AmoroServiceContainer {
     if (haState == HAState.FOLLOWER) {
       return;
     }
-    // Stop table discovery first, so that no new table runtime is registered while the services
-    // consuming it are being stopped. The table service may be absent if its start failed.
+    // The table service is absent if its start failed.
     if (tableService != null) {
       tableService.stopLeaderTasks();
     }

@@ -103,10 +103,7 @@ public class DefaultTableService extends PersistentBase implements TableService 
   /** Identity of this node in the bucket assignment store. Null outside master-slave mode. */
   private final AmsServerInfo selfServerInfo;
 
-  /**
-   * Bucket assignment store, non-null only in master-slave mode. Its presence is the only signal
-   * this service uses to decide whether tables are sharded by bucket.
-   */
+  /** Non-null only in master-slave mode, where tables are sharded by bucket. */
   private final BucketAssignStore bucketAssignStore;
 
   private RuntimeHandlerChain headHandler;
@@ -115,11 +112,7 @@ public class DefaultTableService extends PersistentBase implements TableService 
   /** The periodic table exploration task, non-null while leader tasks are running. */
   private ScheduledFuture<?> tableExplorerTask;
 
-  /**
-   * Whether this node currently runs the leader-exclusive tasks. It mirrors {@link
-   * #startLeaderTasks()}/{@link #stopLeaderTasks()} instead of asking the HA container, so that the
-   * table service does not depend on how leadership is implemented.
-   */
+  /** Whether the leader-exclusive tasks are currently running on this node. */
   private volatile boolean leaderTasksRunning = false;
 
   // Master-slave mode related fields
@@ -155,14 +148,6 @@ public class DefaultTableService extends PersistentBase implements TableService 
     this(configuration, catalogManager, tableRuntimeFactory, null, null);
   }
 
-  /**
-   * Creates a table service.
-   *
-   * @param selfServerInfo identity of this node in the {@code bucketAssignStore}; required together
-   *     with {@code bucketAssignStore} in master-slave mode
-   * @param bucketAssignStore the bucket assignment store, or null when tables are not sharded by
-   *     bucket
-   */
   public DefaultTableService(
       Configurations configuration,
       CatalogManager catalogManager,
@@ -330,7 +315,6 @@ public class DefaultTableService extends PersistentBase implements TableService 
                   .build());
     }
     initialized.complete(true);
-    // Table exploration is a leader-exclusive task and is scheduled by startLeaderTasks().
 
     if (bucketAssignStore != null) {
       // In master-slave mode, start periodic sync for assigned bucket tables
@@ -377,9 +361,8 @@ public class DefaultTableService extends PersistentBase implements TableService 
   }
 
   /**
-   * Starts the tasks that only the leader runs: the periodic table exploration. Called every time
-   * this node becomes the leader, including after it lost and regained leadership, so it must be
-   * callable again after {@link #stopLeaderTasks()}.
+   * Starts the leader-exclusive tasks, i.e. the periodic table exploration. May be called again
+   * after {@link #stopLeaderTasks()}.
    */
   @Override
   public synchronized void startLeaderTasks() {
@@ -388,8 +371,8 @@ public class DefaultTableService extends PersistentBase implements TableService 
       return;
     }
     leaderTasksRunning = true;
-    // The scheduler itself is kept alive; only the periodic task is tracked and cancelled in
-    // stopLeaderTasks(), because a shutdown scheduler cannot be reused after a re-election.
+    // Only the task is cancelled on stop: a shut-down scheduler cannot be reused after a
+    // re-election.
     tableExplorerTask =
         tableExplorerScheduler.scheduleAtFixedRate(
             () -> {
@@ -454,14 +437,8 @@ public class DefaultTableService extends PersistentBase implements TableService 
       return;
     }
     try {
-      // AmsAssignService stores bucket assignments keyed by the node identity that nodes used to
-      // register themselves in the store (host:optimizingPort), not host:tableServicePort.
-      AmsServerInfo currentServerInfo = selfServerInfo;
-      if (currentServerInfo == null) {
-        LOG.warn("Cannot get current server info, skip updating assigned bucketIds");
-        return;
-      }
-      List<String> newBucketIds = bucketAssignStore.getAssignments(currentServerInfo);
+      // Assignments are keyed by host:optimizingPort, not host:tableServicePort.
+      List<String> newBucketIds = bucketAssignStore.getAssignments(selfServerInfo);
       if (!newBucketIds.equals(assignedBucketIds)) {
         LOG.info("Assigned bucketIds changed from {} to {}", assignedBucketIds, newBucketIds);
         assignedBucketIds = new ArrayList<>(newBucketIds);
