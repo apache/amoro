@@ -38,6 +38,7 @@ import org.apache.amoro.ServerTableIdentifier;
 import org.apache.amoro.TableFormat;
 import org.apache.amoro.config.Configurations;
 import org.apache.amoro.events.IcebergReportEvent;
+import org.apache.amoro.exception.IllegalMetadataException;
 import org.apache.amoro.exception.ObjectNotExistsException;
 import org.apache.amoro.properties.CatalogMetaProperties;
 import org.apache.amoro.server.catalog.CatalogManager;
@@ -64,6 +65,7 @@ import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.exceptions.BadRequestException;
 import org.apache.iceberg.exceptions.CommitFailedException;
+import org.apache.iceberg.exceptions.NamespaceNotEmptyException;
 import org.apache.iceberg.exceptions.NoSuchNamespaceException;
 import org.apache.iceberg.exceptions.NoSuchTableException;
 import org.apache.iceberg.exceptions.UnprocessableEntityException;
@@ -274,7 +276,12 @@ public class RestCatalogService extends PersistentBase implements RestExtension 
     Preconditions.checkNotNull(ns, "namespace is null");
     checkUnsupported(!ns.contains("."), "multi-level namespace is not supported");
     InternalCatalog internalCatalog = getCatalog(catalog);
-    internalCatalog.dropDatabase(ns);
+    try {
+      internalCatalog.dropDatabase(ns);
+    } catch (IllegalMetadataException e) {
+      // The database is only dropped when it has no tables.
+      throw new NamespaceNotEmptyException(e, "Database: %s is not empty", ns);
+    }
   }
 
   /** POST PREFIX/v1/catalogs/{catalog}/namespaces/{namespace}/properties */
@@ -642,6 +649,8 @@ public class RestCatalogService extends PersistentBase implements RestExtension 
         return NotFound;
       } else if (e instanceof NoSuchNamespaceException) {
         return NotFound;
+      } else if (e instanceof NamespaceNotEmptyException) {
+        return Conflict;
       } else if (e instanceof AlreadyExistsException
           || e instanceof org.apache.amoro.exception.AlreadyExistsException) {
         return Conflict;
