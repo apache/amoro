@@ -40,6 +40,7 @@ import org.apache.amoro.server.optimizing.TaskRuntime.Status;
 import org.apache.amoro.server.utils.IcebergTableUtil;
 import org.apache.amoro.shade.guava32.com.google.common.collect.Sets;
 import org.apache.amoro.table.MixedTable;
+import org.apache.amoro.table.TableProperties;
 import org.apache.amoro.table.UnkeyedTable;
 import org.apache.amoro.utils.ContentFiles;
 import org.apache.amoro.utils.IcebergThreadPools;
@@ -81,6 +82,7 @@ public class UnKeyedTableCommit {
   private final Long targetSnapshotId;
   private final MixedTable table;
   private final Collection<TaskRuntime<RewriteStageTask>> tasks;
+  private boolean skipHistoryValidation = false;
 
   public UnKeyedTableCommit(
       Long targetSnapshotId, MixedTable table, Collection<TaskRuntime<RewriteStageTask>> tasks) {
@@ -250,9 +252,13 @@ public class UnKeyedTableCommit {
                         .collect(Collectors.toSet()));
               }
             });
+    skipHistoryValidation = canSkipHistoryValidation(removedDeleteFiles, addedDeleteFiles);
     try {
       Transaction transaction =
-          IcebergMaintenanceCompatibility.forUpdate(table.asUnkeyedTable(), targetSequenceNumber())
+          IcebergMaintenanceCompatibility.forUpdate(
+                  table.asUnkeyedTable(),
+                  // No delete file is removed or added, so no delete sequence number to guard.
+                  skipHistoryValidation ? Long.MAX_VALUE : targetSequenceNumber())
               .newTransaction();
       if (removedDeleteFiles.isEmpty() && !addedDeleteFiles.isEmpty()) {
         /* In order to avoid the validation in
@@ -281,9 +287,46 @@ public class UnKeyedTableCommit {
   }
 
   private long targetSequenceNumber() {
-    return targetSnapshotId == Constants.INVALID_SNAPSHOT_ID
-        ? Long.MAX_VALUE
-        : table.asUnkeyedTable().snapshot(targetSnapshotId).sequenceNumber();
+    if (targetSnapshotId == Constants.INVALID_SNAPSHOT_ID) {
+      return Long.MAX_VALUE;
+    }
+    Snapshot target = table.asUnkeyedTable().snapshot(targetSnapshotId);
+    if (target == null) {
+      throw new IllegalStateException(
+          "Target snapshot "
+              + targetSnapshotId
+              + " of "
+              + table.id()
+              + " is no longer in the table's metadata");
+    }
+    return target.sequenceNumber();
+  }
+
+  /**
+   * A catalog that keeps only the current snapshot (such as Nessie's Iceberg REST catalog) loses the
+   * planned snapshot as soon as another writer commits, so history from it can't be validated and
+   * every rewrite racing a writer fails. A rewrite of a table without delete files has no row-level
+   * deletes to validate: {@link RewriteFiles} still fails if a replaced file is no longer live, and
+   * Iceberg's commit retry re-applies the rewrite on the new head. Opt-in, per table or catalog.
+   */
+  private boolean canSkipHistoryValidation(
+      Set<DeleteFile> removedDeleteFiles, Set<DeleteFile> addedDeleteFiles) {
+    if (!PropertyUtil.propertyAsBoolean(
+        table.properties(),
+        TableProperties.SELF_OPTIMIZING_COMMIT_SKIP_HISTORY_VALIDATION,
+        TableProperties.SELF_OPTIMIZING_COMMIT_SKIP_HISTORY_VALIDATION_DEFAULT)) {
+      return false;
+    }
+    if (!removedDeleteFiles.isEmpty() || !addedDeleteFiles.isEmpty()) {
+      return false;
+    }
+    Snapshot current = table.asUnkeyedTable().currentSnapshot();
+    if (current == null) {
+      return true;
+    }
+    String totalDeleteFiles =
+        current.summary().get(org.apache.iceberg.SnapshotSummary.TOTAL_DELETE_FILES_PROP);
+    return totalDeleteFiles != null && Long.parseLong(totalDeleteFiles) == 0L;
   }
 
   private void rewriteDataFiles(
@@ -311,7 +354,13 @@ public class UnKeyedTableCommit {
 
     RewriteFiles rewriteFiles =
         transaction.newRewrite().scanManifestsWith(IcebergThreadPools.getCommitExecutor());
-    if (targetSnapshotId != Constants.INVALID_SNAPSHOT_ID) {
+    if (skipHistoryValidation) {
+      LOG.info(
+          "Rewriting {} files of table {} planned at snapshot {} without history validation.",
+          removedDataFiles.size(),
+          table.id(),
+          targetSnapshotId);
+    } else if (targetSnapshotId != Constants.INVALID_SNAPSHOT_ID) {
       rewriteFiles
           .validateFromSnapshot(targetSnapshotId)
           .dataSequenceNumber(targetSequenceNumber());
