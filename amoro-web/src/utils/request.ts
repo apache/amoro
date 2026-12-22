@@ -120,6 +120,23 @@ interface WrapperRequest {
   put: (url: string, data?: Record<string, any>, options?: CustomAxiosRequestConfig) => Promise<any>
 }
 
+function recoverLogin(msg: string, handleError: boolean) {
+  const store = useStore()
+  store.updateUserInfo({
+    userName: '',
+    roles: [],
+    privileges: [],
+  })
+  const currentPath = router.currentRoute.value.path
+  if (handleError && currentPath !== '/login' && !loginTipShown) {
+    message.error(msg || 'need login')
+    loginTipShown = true
+  }
+  return router.push({
+    path: '/login',
+  })
+}
+
 const request: any = function (options: CustomAxiosRequestConfig) {
   const requestConfig = Object.assign({}, DEFAULT_OPTIONS, options)
   const requestMark = `${requestConfig.method}-${(requestConfig.url || '').split('?')[0]}`
@@ -161,26 +178,18 @@ const request: any = function (options: CustomAxiosRequestConfig) {
       if (code === 403) {
         const needLogin = (msg || '').toLowerCase().includes('login')
         if (needLogin) {
-          const store = useStore()
-          store.updateUserInfo({
-            userName: '',
-            roles: [],
-            privileges: [],
-          })
-          const currentPath = router.currentRoute.value.path
-          if (requestConfig.handleError && currentPath !== '/login' && !loginTipShown) {
-            message.error(msg || 'need login')
-            loginTipShown = true
-          }
-          return router.push({
-            path: '/login',
-          })
+          return recoverLogin(msg, requestConfig.handleError)
         }
         return Promise.reject(new Error(msg || 'No permission'))
       }
       return Promise.reject(new Error(msg || 'error'))
     })
     .catch((err) => {
+      // HTTP failures bypass the fulfilled response handler above.
+      const msg = err.response?.data?.message
+      if (err.response?.status === 403 && typeof msg === 'string' && msg.toLowerCase().includes('login')) {
+        return recoverLogin(msg, requestConfig.handleError)
+      }
       // global error handling
       if (requestConfig.handleError) {
         message.error(err.message)
