@@ -23,7 +23,7 @@ import org.apache.amoro.flink.write.FlinkSink;
 import org.apache.amoro.table.MixedTable;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.datastream.DataStreamSink;
-import org.apache.flink.table.catalog.CatalogTable;
+import org.apache.flink.table.catalog.ResolvedCatalogTable;
 import org.apache.flink.table.connector.ChangelogMode;
 import org.apache.flink.table.connector.ProviderContext;
 import org.apache.flink.table.connector.sink.DataStreamSinkProvider;
@@ -45,12 +45,14 @@ public class MixedFormatDynamicSink
   public static final Logger LOG = LoggerFactory.getLogger(MixedFormatDynamicSink.class);
 
   private final MixedFormatTableLoader tableLoader;
-  private final CatalogTable flinkTable;
+  private final ResolvedCatalogTable flinkTable;
   private final boolean primaryKeyExisted;
   private boolean overwrite = false;
 
   MixedFormatDynamicSink(
-      CatalogTable flinkTable, MixedFormatTableLoader tableLoader, boolean primaryKeyExisted) {
+      ResolvedCatalogTable flinkTable,
+      MixedFormatTableLoader tableLoader,
+      boolean primaryKeyExisted) {
     this.tableLoader = tableLoader;
     this.flinkTable = flinkTable;
     this.primaryKeyExisted = primaryKeyExisted;
@@ -80,7 +82,7 @@ public class MixedFormatDynamicSink
             FlinkSink.forRowData(dataStream)
                 .context(providerContext)
                 .table(table)
-                .flinkSchema(flinkTable.getSchema())
+                .flinkSchema(flinkTable.getResolvedSchema())
                 .tableLoader(tableLoader)
                 .overwrite(overwrite)
                 .build();

@@ -79,8 +79,8 @@ Amoro support multiple processing engines for Mixed format as below:
 
 | Processing Engine | Version                | Batch Read  | Batch Write | Batch Overwrite | Streaming Read | Streaming Write | Create Table | Alter Table |
 |-------------------|------------------------|-------------|-------------|-----------------|----------------|-----------------|--------------|-------------|
-| Flink             | 1.18.x, 1.19.x, 1.20.x |  &#x2714;   |   &#x2714;   |       &#x2716;   |      &#x2714;   |       &#x2714;   |    &#x2714;   |   &#x2716;   |
-| Spark             | 3.3, 3.4, 3.5          |  &#x2714;   |   &#x2714;   |       &#x2714;   |      &#x2716;   |       &#x2716;   |    &#x2714;   |   &#x2714;   |
+| Flink             | 1.19.x, 1.20.x         |  &#x2714;   |   &#x2714;   |       &#x2716;   |      &#x2714;   |       &#x2714;   |    &#x2714;   |   &#x2716;   |
+| Spark             | 3.4, 3.5               |  &#x2714;   |   &#x2714;   |       &#x2714;   |      &#x2716;   |       &#x2716;   |    &#x2714;   |   &#x2714;   |
 | Hive              | 2.x, 3.x               |  &#x2714;  |   &#x2716;  |       &#x2714;  |      &#x2716;  |       &#x2716;  |    &#x2716;  |   &#x2714;  |
 | Trino             | 406                    |  &#x2714;  |   &#x2716;  |       &#x2714;  |      &#x2716;  |       &#x2716;  |    &#x2716;  |   &#x2714;  |
 
@@ -125,7 +125,7 @@ Amoro is built using Maven with JDK 11 and 17(required for `amoro-format-mixed/a
 * Specify Spark version for Spark optimizer(the default is 3.5.8): `./mvnw clean package -pl 'amoro-optimizer/amoro-optimizer-spark' -am -DskipTests -Doptimizer.spark.version=3.5.8`
   * Build the external Spark 4.1 optimizer with JDK 17: `./mvnw clean package -pl 'amoro-optimizer/amoro-optimizer-spark' -am -DskipTests -Doptimizer.spark.version=4.1.3`. This only changes the Spark version used by the optimizer and does not enable general Spark 4.1 support in Amoro.
 * Build `amoro-mixed-trino` module under JDK 17: `./mvnw clean package -DskipTests -Pformat-mixed-format-trino,build-mixed-format-trino -pl 'amoro-format-mixed/amoro-mixed-trino' -am`.
-* Build the mixed-format Spark 3.3 connector: `./mvnw clean package -DskipTests -Pspark-3.3 -pl amoro-format-mixed/amoro-mixed-spark/v3.3/amoro-mixed-spark-runtime-3.3 -am`. AMS is built with Iceberg 1.10.2, which no longer provides a Spark 3.3 binding; external mixed-format connectors remain on Iceberg 1.8.1.
+* Mixed-format connector builds use Iceberg 1.10.2 and support Flink 1.19/1.20 and Spark 3.4/3.5. The Flink 1.18 and Spark 3.3 connectors are not built because Iceberg 1.10.2 does not publish those bindings.
 * Build all modules: `./mvnw clean package -DskipTests -Ptoolchain,build-mixed-format-trino`, besides you need config `toolchains.xml` in `${user.home}/.m2/` dir with content below.
 * Build a distribution package with all formats integrated: `./mvnw clean package -Psupport-all-formats`
   * Build a distribution package with Apache Paimon format: `./mvnw clean package -Psupport-paimon-format`

@@ -26,23 +26,17 @@ import static org.apache.flink.table.descriptors.DescriptorProperties.WATERMARK_
 import static org.apache.flink.table.descriptors.DescriptorProperties.WATERMARK_STRATEGY_EXPR;
 import static org.apache.flink.table.descriptors.Schema.SCHEMA_PROCTIME;
 
-import org.apache.amoro.flink.table.FlinkSource;
-import org.apache.amoro.flink.table.MixedFormatDynamicSource;
 import org.apache.amoro.shade.guava32.com.google.common.collect.Maps;
 import org.apache.amoro.table.MixedTable;
 import org.apache.amoro.table.PrimaryKeySpec;
 import org.apache.commons.collections.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.math.NumberUtils;
-import org.apache.flink.table.api.TableColumn;
-import org.apache.flink.table.api.TableColumn.ComputedColumn;
-import org.apache.flink.table.api.TableSchema;
-import org.apache.flink.table.api.ValidationException;
-import org.apache.flink.table.api.WatermarkSpec;
-import org.apache.flink.table.types.DataType;
-import org.apache.flink.table.types.logical.LogicalType;
+import org.apache.flink.table.catalog.Column;
+import org.apache.flink.table.catalog.Column.ComputedColumn;
+import org.apache.flink.table.catalog.ResolvedSchema;
+import org.apache.flink.table.catalog.WatermarkSpec;
 import org.apache.flink.table.types.logical.RowType;
-import org.apache.flink.table.types.logical.utils.LogicalTypeParser;
 import org.apache.flink.table.types.utils.TypeConversions;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.types.Types;
@@ -50,7 +44,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -58,7 +51,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -78,109 +71,84 @@ public class FlinkSchemaUtil {
       Pattern.compile("flink\\.computed-column\\.(\\d+)\\.name");
 
   /**
-   * Convert iceberg Schema to flink TableSchema.
+   * Convert iceberg Schema to Flink Schema.
    *
    * @param icebergSchema
    * @param tableProperties
-   * @return Flink TableSchema
+   * @return Flink Schema
    */
-  public static TableSchema toSchema(
+  public static org.apache.flink.table.api.Schema toSchema(
       Schema icebergSchema, List<String> primaryKeys, Map<String, String> tableProperties) {
-    TableSchema.Builder builder = TableSchema.builder();
+    org.apache.flink.table.api.Schema.Builder builder =
+        org.apache.flink.table.api.Schema.newBuilder();
     RowType rowType = org.apache.iceberg.flink.FlinkSchemaUtil.convert(icebergSchema);
-
-    // add physical columns.
     for (RowType.RowField field : rowType.getFields()) {
-      builder.field(field.getName(), TypeConversions.fromLogicalToDataType(field.getType()));
+      builder.column(field.getName(), TypeConversions.fromLogicalToDataType(field.getType()));
+      field.getDescription().ifPresent(builder::withComment);
     }
-
-    // add primary key
     if (CollectionUtils.isNotEmpty(primaryKeys)) {
       builder.primaryKey(primaryKeys.toArray(new String[0]));
     }
-
-    Set<Integer> computeIndex = getComputeIndex(tableProperties);
-    List<String> fieldNames = rowType.getFieldNames();
-
-    // add computed columns
-    for (int index : computeIndex) {
-      builder.add(deserializeComputeColumn(tableProperties, index, fieldNames));
-      fieldNames.add(tableProperties.get(compoundKey(FLINK_PREFIX, COMPUTED_COLUMNS, index, NAME)));
+    List<String> fieldNames = new ArrayList<>(rowType.getFieldNames());
+    for (int index : getComputeIndex(tableProperties)) {
+      String name = tableProperties.get(compoundKey(FLINK_PREFIX, COMPUTED_COLUMNS, index, NAME));
+      String expr = tableProperties.get(compoundKey(FLINK_PREFIX, COMPUTED_COLUMNS, index, EXPR));
+      if (!isExprContainField(expr, fieldNames)) {
+        throw new IllegalStateException(
+            "expression " + expr + " does not match any columns in the table. ");
+      }
+      builder.columnByExpression(name, expr);
+      fieldNames.add(name);
     }
-
-    // add watermark
     if (isWatermarkValid(tableProperties)) {
-      builder.watermark(deserializeWatermarkSpec(tableProperties, fieldNames));
+      String rowtime = tableProperties.get(compoundKey(FLINK_PREFIX, WATERMARK, WATERMARK_ROWTIME));
+      if (!fieldNames.contains(rowtime)) {
+        throw new IllegalStateException(
+            "Watermark rowtime attribute '"
+                + rowtime
+                + " does not match any columns in the table. ");
+      }
+      builder.watermark(
+          rowtime,
+          tableProperties.get(compoundKey(FLINK_PREFIX, WATERMARK, WATERMARK_STRATEGY_EXPR)));
     }
     return builder.build();
   }
 
-  /**
-   * Add watermark info to help {@link FlinkSource} and {@link MixedFormatDynamicSource} distinguish
-   * the watermark field. For now, it only be used in the case of mixed-format table as dim-table.
-   */
-  public static TableSchema getPhysicalSchemaForDimTable(TableSchema tableSchema) {
-    TableSchema.Builder builder = filter(tableSchema, TableColumn::isPhysical);
-    tableSchema.getWatermarkSpecs().forEach(builder::watermark);
-    return builder.build();
+  /** Retain watermark information for mixed-format dimension table readers. */
+  public static ResolvedSchema getPhysicalSchemaForDimTable(ResolvedSchema tableSchema) {
+    ResolvedSchema physical = getPhysicalSchema(tableSchema);
+    return new ResolvedSchema(
+        physical.getColumns(),
+        tableSchema.getWatermarkSpecs(),
+        physical.getPrimaryKey().orElse(null));
   }
 
-  /**
-   * filter watermark due to watermark is a virtual field for now, not in mixed-format physical
-   * table.
-   */
-  public static TableSchema filterWatermark(TableSchema tableSchema) {
-    List<WatermarkSpec> watermarkSpecs = tableSchema.getWatermarkSpecs();
-    if (watermarkSpecs.isEmpty()) {
+  /** Remove the virtual rowtime column before accessing the physical mixed-format table. */
+  public static ResolvedSchema filterWatermark(ResolvedSchema tableSchema) {
+    if (tableSchema.getWatermarkSpecs().isEmpty()) {
       return tableSchema;
     }
-
-    Function<TableColumn, Boolean> filter =
-        (tableColumn) -> {
-          boolean isWatermark = false;
-          for (WatermarkSpec spec : watermarkSpecs) {
-            if (spec.getRowtimeAttribute().equals(tableColumn.getName())) {
-              isWatermark = true;
-              break;
-            }
-          }
-          return !isWatermark;
-        };
-    return filter(tableSchema, filter).build();
+    Set<String> rowtimeColumns =
+        tableSchema.getWatermarkSpecs().stream()
+            .map(WatermarkSpec::getRowtimeAttribute)
+            .collect(Collectors.toSet());
+    return filter(tableSchema, column -> !rowtimeColumns.contains(column.getName()));
   }
 
-  /** If filter result is true, keep the column; otherwise, remove the column. */
-  public static TableSchema.Builder filter(
-      TableSchema tableSchema, Function<TableColumn, Boolean> filter) {
-    TableSchema.Builder builder = TableSchema.builder();
-
-    tableSchema
-        .getTableColumns()
-        .forEach(
-            tableColumn -> {
-              if (!filter.apply(tableColumn)) {
-                return;
-              }
-              builder.field(tableColumn.getName(), tableColumn.getType());
-            });
-    tableSchema
-        .getPrimaryKey()
-        .ifPresent(
-            uniqueConstraint ->
-                builder.primaryKey(
-                    uniqueConstraint.getName(),
-                    uniqueConstraint.getColumns().toArray(new String[0])));
-    return builder;
+  /** Retain matching columns, including their kinds and comments, and any complete primary key. */
+  public static ResolvedSchema filter(ResolvedSchema tableSchema, Predicate<Column> predicate) {
+    List<Column> columns =
+        tableSchema.getColumns().stream().filter(predicate).collect(Collectors.toList());
+    Set<String> names = columns.stream().map(Column::getName).collect(Collectors.toSet());
+    return new ResolvedSchema(
+        columns,
+        Collections.emptyList(),
+        tableSchema.getPrimaryKey().filter(pk -> names.containsAll(pk.getColumns())).orElse(null));
   }
 
-  public static RowType toRowType(TableSchema tableSchema) {
-    LogicalType[] fields = new LogicalType[tableSchema.getFieldCount()];
-
-    for (int i = 0; i < fields.length; i++) {
-      TableColumn tableColumn = tableSchema.getTableColumn(i).get();
-      fields[i] = tableColumn.getType().getLogicalType();
-    }
-    return RowType.of(fields);
+  public static RowType toRowType(ResolvedSchema tableSchema) {
+    return (RowType) tableSchema.toSourceRowDataType().getLogicalType();
   }
 
   /**
@@ -215,46 +183,12 @@ public class FlinkSchemaUtil {
   }
 
   /**
-   * Primary keys are the required fields to guarantee that readers can read keyed table in right
-   * order, due to the automatic scaling in/out of nodes. The required fields should be added even
-   * though projection push down
-   */
-  @Deprecated
-  public static void addPrimaryKey(
-      TableSchema.Builder builder,
-      MixedTable table,
-      TableSchema tableSchema,
-      String[] projectedColumns) {
-    Set<String> projectedNames = Arrays.stream(projectedColumns).collect(Collectors.toSet());
-
-    if (!table.isKeyedTable()) {
-      return;
-    }
-
-    List<String> pks = table.asKeyedTable().primaryKeySpec().fieldNames();
-    pks.forEach(
-        pk -> {
-          if (projectedNames.contains(pk)) {
-            return;
-          }
-          builder.field(
-              pk,
-              tableSchema
-                  .getFieldDataType(pk)
-                  .orElseThrow(
-                      () ->
-                          new ValidationException(
-                              "Mixed-format table primary key should be declared in table")));
-        });
-  }
-
-  /**
-   * Generate table properties for watermark and computed columns from flink TableSchema.
+   * Generate table properties for watermark and computed columns from Flink Schema.
    *
-   * @param schema Flink TableSchema.
+   * @param schema Flink Schema.
    * @return tableProperties.
    */
-  public static Map<String, String> generateExtraOptionsFrom(TableSchema schema) {
+  public static Map<String, String> generateExtraOptionsFrom(ResolvedSchema schema) {
     Map<String, String> properties = Maps.newHashMap();
 
     // add properties for computeColumns
@@ -274,46 +208,25 @@ public class FlinkSchemaUtil {
   }
 
   /** Serialize compute columns into properties. */
-  private static Map<String, String> serializeComputeColumn(TableSchema schema) {
+  private static Map<String, String> serializeComputeColumn(ResolvedSchema schema) {
     Map<String, String> serialized = new HashMap<>();
-    List<TableColumn> tableColumns = schema.getTableColumns();
+    List<Column> tableColumns = schema.getColumns();
     // index in compute Column, starting from 1
     int computeIndex = 1;
-    for (TableColumn column : tableColumns) {
+    for (Column column : tableColumns) {
       if (column instanceof ComputedColumn) {
         serialized.put(
             compoundKey(FLINK_PREFIX, COMPUTED_COLUMNS, computeIndex, NAME), column.getName());
         serialized.put(
             compoundKey(FLINK_PREFIX, COMPUTED_COLUMNS, computeIndex, DATA_TYPE),
-            column.getType().getLogicalType().asSerializableString());
+            column.getDataType().getLogicalType().asSerializableString());
         serialized.put(
             compoundKey(FLINK_PREFIX, COMPUTED_COLUMNS, computeIndex, EXPR),
-            ((TableColumn.ComputedColumn) column).getExpression());
+            ((ComputedColumn) column).getExpression().asSerializableString());
         computeIndex++;
       }
     }
     return serialized;
-  }
-
-  /** Deserialize compute columns from properties. */
-  private static TableColumn deserializeComputeColumn(
-      Map<String, String> tableProperties, int index, List<String> fieldNames) {
-    String expr = tableProperties.get(compoundKey(FLINK_PREFIX, COMPUTED_COLUMNS, index, EXPR));
-    if (!isExprContainField(expr, fieldNames)) {
-      throw new IllegalStateException(
-          "expression " + expr + " does not match any columns in the table. ");
-    }
-    DataType dataType =
-        TypeConversions.fromLogicalToDataType(
-            LogicalTypeParser.parse(
-                tableProperties.get(
-                    compoundKey(FLINK_PREFIX, COMPUTED_COLUMNS, index, DATA_TYPE))));
-    TableColumn column =
-        TableColumn.computed(
-            tableProperties.get(compoundKey(FLINK_PREFIX, COMPUTED_COLUMNS, index, NAME)),
-            dataType,
-            expr);
-    return column;
   }
 
   private static boolean isExprContainField(String expr, List<String> fieldNames) {
@@ -372,34 +285,16 @@ public class FlinkSchemaUtil {
         watermarkSpec.getRowtimeAttribute());
     serializedWatermarkSpec.put(
         compoundKey(FLINK_PREFIX, WATERMARK, WATERMARK_STRATEGY_EXPR),
-        watermarkSpec.getWatermarkExpr());
+        watermarkSpec.getWatermarkExpression().asSerializableString());
     serializedWatermarkSpec.put(
         compoundKey(FLINK_PREFIX, WATERMARK, WATERMARK_STRATEGY_DATA_TYPE),
-        watermarkSpec.getWatermarkExprOutputType().getLogicalType().asSerializableString());
+        watermarkSpec
+            .getWatermarkExpression()
+            .getOutputDataType()
+            .getLogicalType()
+            .asSerializableString());
 
     return serializedWatermarkSpec;
-  }
-
-  /** Deserialize watermarkSpec from properties. */
-  private static WatermarkSpec deserializeWatermarkSpec(
-      Map<String, String> tableProperties, List<String> fieldNames) {
-    String rowtimeAttribute =
-        tableProperties.get(compoundKey(FLINK_PREFIX, WATERMARK, WATERMARK_ROWTIME));
-    if (!fieldNames.contains(rowtimeAttribute)) {
-      throw new IllegalStateException(
-          "Watermark rowtime attribute '"
-              + rowtimeAttribute
-              + " does not match any columns in the table. ");
-    }
-    DataType watermarkExprOutputType =
-        TypeConversions.fromLogicalToDataType(
-            LogicalTypeParser.parse(
-                tableProperties.get(
-                    compoundKey(FLINK_PREFIX, WATERMARK, WATERMARK_STRATEGY_DATA_TYPE))));
-    return new WatermarkSpec(
-        rowtimeAttribute,
-        tableProperties.get(compoundKey(FLINK_PREFIX, WATERMARK, WATERMARK_STRATEGY_EXPR)),
-        watermarkExprOutputType);
   }
 
   private static boolean isWatermarkValid(Map<String, String> tableProperties) {
@@ -428,11 +323,10 @@ public class FlinkSchemaUtil {
   /**
    * get physical tableSchema
    *
-   * @param tableSchema Flink TableSchema
+   * @param tableSchema Flink Schema
    * @return Flink tableSchema
    */
-  public static TableSchema getPhysicalSchema(TableSchema tableSchema) {
-    TableSchema.Builder builder = filter(tableSchema, TableColumn::isPhysical);
-    return builder.build();
+  public static ResolvedSchema getPhysicalSchema(ResolvedSchema tableSchema) {
+    return filter(tableSchema, Column::isPhysical);
   }
 }

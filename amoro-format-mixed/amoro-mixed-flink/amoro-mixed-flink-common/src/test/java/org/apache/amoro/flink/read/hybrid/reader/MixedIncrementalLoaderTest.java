@@ -33,7 +33,8 @@ import org.apache.amoro.table.KeyedTable;
 import org.apache.amoro.table.MixedTable;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.table.api.DataTypes;
-import org.apache.flink.table.api.TableSchema;
+import org.apache.flink.table.catalog.Column;
+import org.apache.flink.table.catalog.ResolvedSchema;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.types.logical.RowType;
 import org.apache.flink.types.RowKind;
@@ -71,14 +72,13 @@ public class MixedIncrementalLoaderTest extends TableTestBase implements FlinkTa
   @Before
   public void before() throws IOException {
     MixedTable mixedTable = getMixedTable();
-    TableSchema flinkPartialSchema =
-        TableSchema.builder()
-            .field("id", DataTypes.INT())
-            .field("name", DataTypes.STRING())
-            .field("ts", DataTypes.BIGINT())
-            .field("op_time", DataTypes.TIMESTAMP())
-            .build();
-    RowType rowType = (RowType) flinkPartialSchema.toRowDataType().getLogicalType();
+    ResolvedSchema flinkPartialSchema =
+        ResolvedSchema.of(
+            Column.physical("id", DataTypes.INT()),
+            Column.physical("name", DataTypes.STRING()),
+            Column.physical("ts", DataTypes.BIGINT()),
+            Column.physical("op_time", DataTypes.TIMESTAMP()));
+    RowType rowType = (RowType) flinkPartialSchema.toSourceRowDataType().getLogicalType();
 
     List<RowData> expected =
         Lists.newArrayList(

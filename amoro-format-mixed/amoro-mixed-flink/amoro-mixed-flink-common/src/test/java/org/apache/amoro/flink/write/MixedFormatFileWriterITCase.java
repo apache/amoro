@@ -49,7 +49,7 @@ import org.apache.flink.streaming.api.datastream.DataStreamSource;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.streaming.api.functions.source.RichParallelSourceFunction;
 import org.apache.flink.streaming.api.graph.StreamGraph;
-import org.apache.flink.table.api.TableSchema;
+import org.apache.flink.table.catalog.ResolvedSchema;
 import org.apache.flink.table.data.GenericRowData;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.data.StringData;
@@ -220,7 +220,7 @@ public class MixedFormatFileWriterITCase extends FlinkTestBase {
   }
 
   protected JobGraph createJobGraph(
-      MixedFormatTableLoader tableLoader, TableSchema tableSchema, boolean triggerFailover) {
+      MixedFormatTableLoader tableLoader, ResolvedSchema tableSchema, boolean triggerFailover) {
     StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
     Configuration config = new Configuration();
     config.set(ExecutionOptions.RUNTIME_MODE, RuntimeExecutionMode.STREAMING);

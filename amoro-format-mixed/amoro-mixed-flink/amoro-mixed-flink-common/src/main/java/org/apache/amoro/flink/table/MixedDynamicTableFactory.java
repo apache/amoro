@@ -43,16 +43,15 @@ import org.apache.flink.configuration.ConfigOption;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.configuration.ReadableConfig;
 import org.apache.flink.connector.kafka.source.KafkaSourceOptions;
-import org.apache.flink.table.api.TableSchema;
-import org.apache.flink.table.catalog.CatalogTable;
 import org.apache.flink.table.catalog.ObjectIdentifier;
 import org.apache.flink.table.catalog.ObjectPath;
+import org.apache.flink.table.catalog.ResolvedCatalogTable;
+import org.apache.flink.table.catalog.ResolvedSchema;
 import org.apache.flink.table.connector.source.DynamicTableSource;
 import org.apache.flink.table.connector.source.ScanTableSource;
 import org.apache.flink.table.factories.DynamicTableSinkFactory;
 import org.apache.flink.table.factories.DynamicTableSourceFactory;
 import org.apache.flink.table.factories.FactoryUtil;
-import org.apache.flink.table.utils.TableSchemaUtils;
 import org.apache.flink.util.Preconditions;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.flink.FlinkSchemaUtil;
@@ -85,7 +84,7 @@ public class MixedDynamicTableFactory
 
   @Override
   public DynamicTableSource createDynamicTableSource(Context context) {
-    CatalogTable catalogTable = context.getCatalogTable();
+    ResolvedCatalogTable catalogTable = context.getCatalogTable();
     ObjectIdentifier identifier = context.getObjectIdentifier();
     ObjectPath objectPath;
 
@@ -138,14 +137,15 @@ public class MixedDynamicTableFactory
             MixedFormatValidator.DIM_TABLE_ENABLE.key(),
             MixedFormatValidator.DIM_TABLE_ENABLE.defaultValue());
 
-    TableSchema tableSchema;
+    ResolvedSchema tableSchema;
     if (!dimTable) {
       tableSchema =
-          org.apache.amoro.flink.FlinkSchemaUtil.getPhysicalSchema(catalogTable.getSchema());
+          org.apache.amoro.flink.FlinkSchemaUtil.getPhysicalSchema(
+              catalogTable.getResolvedSchema());
     } else {
       tableSchema =
           org.apache.amoro.flink.FlinkSchemaUtil.getPhysicalSchemaForDimTable(
-              catalogTable.getSchema());
+              catalogTable.getResolvedSchema());
     }
 
     switch (readMode) {
@@ -179,7 +179,7 @@ public class MixedDynamicTableFactory
 
   @Override
   public MixedFormatDynamicSink createDynamicTableSink(Context context) {
-    CatalogTable catalogTable = context.getCatalogTable();
+    ResolvedCatalogTable catalogTable = context.getCatalogTable();
 
     ObjectIdentifier identifier = context.getObjectIdentifier();
     Map<String, String> options = catalogTable.getOptions();
@@ -246,8 +246,9 @@ public class MixedDynamicTableFactory
 
   private ScanTableSource createLogSource(
       MixedTable mixedTable, Context context, ReadableConfig tableOptions) {
-    CatalogTable catalogTable = context.getCatalogTable();
-    TableSchema physicalSchema = TableSchemaUtils.getPhysicalSchema(catalogTable.getSchema());
+    ResolvedCatalogTable catalogTable = context.getCatalogTable();
+    ResolvedSchema physicalSchema =
+        org.apache.amoro.flink.FlinkSchemaUtil.getPhysicalSchema(catalogTable.getResolvedSchema());
     Schema schema = FlinkSchemaUtil.convert(physicalSchema);
 
     final Properties properties = OptionsUtil.getKafkaProperties(mixedTable.properties());

@@ -623,7 +623,7 @@ public class AdaptHiveFlinkParquetReaders {
     private final int numFields;
 
     RowDataReader(List<Type> types, List<ParquetValueReader<?>> readers) {
-      super(types, readers);
+      super(readers);
       this.numFields = readers.size();
     }
 
