@@ -22,11 +22,14 @@ import org.apache.flink.table.api.TableSchema;
 import org.apache.flink.table.catalog.ResolvedSchema;
 import org.apache.iceberg.flink.source.FlinkSource;
 
-/** Isolates the legacy schema API required by Iceberg 1.8.x's FlinkSource builder. */
+/**
+ * Adapts {@link ResolvedSchema} projections to Iceberg's legacy {@link FlinkSource.Builder},
+ * which only accepts {@link TableSchema}.
+ */
 public final class LegacyFlinkSourceBridge {
   private LegacyFlinkSourceBridge() {}
 
-  /** Supply a physical projection to the upstream builder, which has no ResolvedSchema overload. */
+  /** Applies the projection, leaving the builder unchanged if no schema is provided. */
   @SuppressWarnings("deprecation")
   public static FlinkSource.Builder project(FlinkSource.Builder builder, ResolvedSchema schema) {
     if (schema == null) {
