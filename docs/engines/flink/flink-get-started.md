@@ -54,19 +54,19 @@ Flink Connector includes:
 
 The Amoro project can be self-compiled to obtain the runtime jar.
 
-`./mvnw clean package -pl ':amoro-mixed-flink-runtime-1.18' -am -DskipTests`
+`./mvnw clean package -pl amoro-format-mixed/amoro-mixed-flink/v1.20/amoro-mixed-flink-runtime-1.20 -am -DskipTests`
 
-The Flink Runtime Jar is located in the `amoro-format-mixed/amoro-mixed-flink/v1.18/amoro-mixed-flink-runtime-1.18/target` directory.
+The Flink Runtime Jar is located in the `amoro-format-mixed/amoro-mixed-flink/v1.20/amoro-mixed-flink-runtime-1.20/target` directory.
 
 ## Environment preparation
 Use Hadoop 3 client libraries; Hadoop 2 is no longer supported. Remove any existing Hadoop 2 uber JAR from Flink's `lib` directory before adding the Hadoop 3 JARs.
 
-Download Flink and related dependencies, and download Flink 1.18/1.19/1.20 as needed. Taking Flink 1.18 as an example:
+Download Flink 1.19 or 1.20 and its dependencies. The example uses Flink 1.20:
 ```shell
 # Replace version value with the latest Amoro version if needed
 AMORO_VERSION=0.9.0-incubating
-FLINK_VERSION=1.18.1
-FLINK_MAJOR_VERSION=1.18
+FLINK_VERSION=1.20.3
+FLINK_MAJOR_VERSION=1.20
 HADOOP_VERSION=3.4.3
 APACHE_FLINK_URL=archive.apache.org/dist/flink
 MAVEN_URL=https://repo1.maven.org/maven2

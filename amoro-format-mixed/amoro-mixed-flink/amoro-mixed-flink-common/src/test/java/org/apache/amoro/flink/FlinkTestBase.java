@@ -48,8 +48,9 @@ import org.apache.flink.table.api.DataTypes;
 import org.apache.flink.table.api.EnvironmentSettings;
 import org.apache.flink.table.api.TableEnvironment;
 import org.apache.flink.table.api.TableResult;
-import org.apache.flink.table.api.TableSchema;
 import org.apache.flink.table.api.bridge.java.StreamTableEnvironment;
+import org.apache.flink.table.catalog.Column;
+import org.apache.flink.table.catalog.ResolvedSchema;
 import org.apache.flink.table.data.GenericRowData;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.data.StringData;
@@ -101,15 +102,14 @@ public class FlinkTestBase extends TableTestBase {
   protected Map<String, String> props;
   private volatile StreamExecutionEnvironment env = null;
   public static final Schema TABLE_SCHEMA = BasicTableTestHelper.TABLE_SCHEMA;
-  public static final TableSchema FLINK_SCHEMA =
-      TableSchema.builder()
-          .field("id", DataTypes.INT())
-          .field("name", DataTypes.STRING())
-          .field("ts", DataTypes.BIGINT())
-          .field("op_time", DataTypes.TIMESTAMP())
-          .build();
+  public static final ResolvedSchema FLINK_SCHEMA =
+      ResolvedSchema.of(
+          Column.physical("id", DataTypes.INT()),
+          Column.physical("name", DataTypes.STRING()),
+          Column.physical("ts", DataTypes.BIGINT()),
+          Column.physical("op_time", DataTypes.TIMESTAMP()));
   public static final RowType FLINK_ROW_TYPE =
-      (RowType) FLINK_SCHEMA.toRowDataType().getLogicalType();
+      (RowType) FLINK_SCHEMA.toSourceRowDataType().getLogicalType();
 
   public static InternalCatalogBuilder catalogBuilder;
 

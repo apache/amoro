@@ -42,8 +42,8 @@ import org.apache.amoro.table.PrimaryKeySpec;
 import org.apache.amoro.table.TableProperties;
 import org.apache.amoro.utils.CompatiblePropertyUtil;
 import org.apache.amoro.utils.IdGenerator;
-import org.apache.flink.table.api.TableSchema;
 import org.apache.flink.table.api.ValidationException;
+import org.apache.flink.table.catalog.ResolvedSchema;
 import org.apache.flink.table.data.GenericRowData;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.types.logical.RowType;
@@ -148,7 +148,7 @@ public class MixedFormatUtils {
       Map<String, String> properties,
       @Nullable Properties producerConfig,
       @Nullable String topic,
-      TableSchema tableSchema,
+      ResolvedSchema tableSchema,
       String emitMode,
       ShuffleHelper helper,
       MixedFormatTableLoader tableLoader,

@@ -38,10 +38,8 @@ jobs:
     strategy:
       matrix:
         jdk: [ '11', '17' ]
-        spark: [ '3.3','3.4', '3.5' ]
+        spark: [ '3.4', '3.5' ]
         exclude:
-          - jdk: '17'
-            spark: '3.3'
           - jdk: '17'
             spark: '3.4'
     name: Build Amoro with JDK ${{ matrix.jdk }} Spark-${{ matrix.spark }}
@@ -60,12 +58,7 @@ jobs:
         run: ./mvnw validate
 
       - name: Build all modules with Maven
-        if: matrix.spark != '3.3'
         run: ./mvnw clean install -Djacoco.flink.skip=true -B -ntp -Pjava${{ matrix.jdk }} -Pspark-${{ matrix.spark }}
-
-      - name: Build Spark 3.3 connectors and optimizers
-        if: matrix.spark == '3.3'
-        run: ./mvnw clean install -pl '!amoro-ams,!dist' -Djacoco.flink.skip=true -B -ntp -Pjava${{ matrix.jdk }} -Pspark-${{ matrix.spark }}
 
       - name: Code coverage
         uses: codecov/codecov-action@v3
