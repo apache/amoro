@@ -177,6 +177,7 @@ public abstract class AbstractOptimizingPlanner extends AbstractOptimizingEvalua
       for (AbstractPartitionPlan partitionPlan : actualPartitionPlans) {
         plannedTasks.addAll(partitionPlan.splitTasks((int) (actualInputSize / avgThreadCost)));
       }
+      plannedTasks = retainSharedDeleteFiles(plannedTasks);
     }
 
     if (!plannedTasks.isEmpty()) {
@@ -201,6 +202,14 @@ public abstract class AbstractOptimizingPlanner extends AbstractOptimizingEvalua
         maxInputSize,
         actualInputSize);
     return cacheAndReturnTasks(plannedTasks);
+  }
+
+  /**
+   * Keep the delete files that still apply to data files not covered by the planned tasks. Tasks
+   * that have nothing left to do are dropped.
+   */
+  protected List<RewriteStageTask> retainSharedDeleteFiles(List<RewriteStageTask> plannedTasks) {
+    return plannedTasks;
   }
 
   private List<RewriteStageTask> cacheAndReturnTasks(List<RewriteStageTask> tasks) {

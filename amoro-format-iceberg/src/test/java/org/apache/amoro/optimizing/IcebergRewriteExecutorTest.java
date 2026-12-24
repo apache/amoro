@@ -48,6 +48,7 @@ import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.Files;
 import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.MetadataColumns;
+import org.apache.iceberg.PartitionKey;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.StructLike;
 import org.apache.iceberg.TableMetadata;
@@ -56,6 +57,7 @@ import org.apache.iceberg.TestHelpers;
 import org.apache.iceberg.avro.Avro;
 import org.apache.iceberg.data.FileHelpers;
 import org.apache.iceberg.data.GenericRecord;
+import org.apache.iceberg.data.InternalRecordWrapper;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.data.avro.DataReader;
 import org.apache.iceberg.data.orc.GenericOrcReader;
@@ -97,6 +99,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -246,6 +249,115 @@ public class IcebergRewriteExecutorTest extends TableTestBase {
         .addField(Expressions.month("op_time"))
         .commit();
     readAllData();
+  }
+
+  @Test
+  public void rewriteDataFileAfterAddingIdentityPartition() throws IOException {
+    addOptionalIntColumns();
+    DataFile dataFile = writeDataFileWithCurrentSpec(10, 20);
+    getMixedTable().asUnkeyedTable().updateSpec().addField("p").commit();
+
+    Record record = rewriteSingleRecord(dataFile);
+
+    Assert.assertEquals(10, record.getField("p"));
+    Assert.assertEquals(20, record.getField("q"));
+  }
+
+  @Test
+  public void rewriteDataFileAfterReplacingIdentityPartition() throws IOException {
+    addOptionalIntColumns();
+    getMixedTable().asUnkeyedTable().updateSpec().addField("q").commit();
+    DataFile dataFile = writeDataFileWithCurrentSpec(10, 20);
+    getMixedTable().asUnkeyedTable().updateSpec().removeField("q").addField("p").commit();
+
+    Record record = rewriteSingleRecord(dataFile);
+
+    Assert.assertEquals(10, record.getField("p"));
+    Assert.assertEquals(20, record.getField("q"));
+  }
+
+  @Test
+  public void convertEqualityDeleteAfterAddingIdentityPartition() throws IOException {
+    addOptionalIntColumns();
+    DataFile dataFile = writeDataFileWithCurrentSpec(10, 20);
+    Schema deleteSchema = getMixedTable().schema().select("id", "p");
+    DeleteFile eqDeleteFile =
+        FileHelpers.writeDeleteFile(
+            getMixedTable().asUnkeyedTable(),
+            newOutputFileWithCurrentSpec(dataFile.partition()),
+            dataFile.partition(),
+            Collections.singletonList(GenericRecord.create(deleteSchema).copy("id", 1, "p", 10)),
+            deleteSchema);
+    getMixedTable().asUnkeyedTable().updateSpec().addField("p").commit();
+
+    RewriteFilesOutput output =
+        newExecutor(
+                new RewriteFilesInput(
+                    new DataFile[] {},
+                    new DataFile[] {MixedDataTestHelpers.wrapIcebergDataFile(dataFile, 1L)},
+                    new DeleteFile[] {},
+                    new DeleteFile[] {MixedDataTestHelpers.wrapIcebergDeleteFile(eqDeleteFile, 2L)},
+                    getMixedTable()))
+            .execute();
+
+    Assert.assertEquals(1, output.getDeleteFiles().length);
+    Assert.assertEquals(1, output.getDeleteFiles()[0].recordCount());
+  }
+
+  private void addOptionalIntColumns() {
+    getMixedTable()
+        .asUnkeyedTable()
+        .updateSchema()
+        .addColumn("p", Types.IntegerType.get())
+        .addColumn("q", Types.IntegerType.get())
+        .commit();
+  }
+
+  private DataFile writeDataFileWithCurrentSpec(int p, int q) throws IOException {
+    Schema schema = getMixedTable().schema();
+    Record record = GenericRecord.create(schema);
+    record.setField("id", 1);
+    record.setField("name", "john");
+    record.setField("ts", 0L);
+    record.setField("op_time", LocalDateTime.parse("1970-01-01T08:00:00"));
+    record.setField("p", p);
+    record.setField("q", q);
+    PartitionKey partition = new PartitionKey(getMixedTable().spec(), schema);
+    partition.partition(new InternalRecordWrapper(schema.asStruct()).wrap(record));
+    return FileHelpers.writeDataFile(
+        getMixedTable().asUnkeyedTable(),
+        newOutputFileWithCurrentSpec(partition),
+        partition,
+        Collections.singletonList(record));
+  }
+
+  private OutputFile newOutputFileWithCurrentSpec(StructLike partition) {
+    return OutputFileFactory.builderFor(getMixedTable().asUnkeyedTable(), 0, 1)
+        .format(fileFormat)
+        .build()
+        .newOutputFile(partition)
+        .encryptingOutputFile();
+  }
+
+  private Record rewriteSingleRecord(DataFile dataFile) throws IOException {
+    RewriteFilesOutput output =
+        newExecutor(
+                new RewriteFilesInput(
+                    new DataFile[] {MixedDataTestHelpers.wrapIcebergDataFile(dataFile, 1L)},
+                    new DataFile[] {},
+                    new DeleteFile[] {},
+                    new DeleteFile[] {},
+                    getMixedTable()))
+            .execute();
+    Assert.assertEquals(1, output.getDataFiles().length);
+    try (CloseableIterable<Record> records =
+        openFile(
+            output.getDataFiles()[0].path().toString(),
+            output.getDataFiles()[0].format(),
+            getMixedTable().schema(),
+            new HashMap<>())) {
+      return Iterables.getOnlyElement(records);
+    }
   }
 
   @Test

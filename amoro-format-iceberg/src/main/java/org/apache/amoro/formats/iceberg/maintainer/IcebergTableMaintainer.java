@@ -89,6 +89,8 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoField;
+import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -1049,23 +1051,16 @@ public class IcebergTableMaintainer implements TableMaintainer {
 
   /** Internal class for tracking data file freshness. */
   public static class DataFileFreshness {
-    long latestExpiredSeq;
     long latestUpdateMillis;
     long expiredDataFileCount;
     long totalDataFileCount;
 
-    DataFileFreshness(long sequenceNumber, long latestUpdateMillis) {
-      this.latestExpiredSeq = sequenceNumber;
+    DataFileFreshness(long latestUpdateMillis) {
       this.latestUpdateMillis = latestUpdateMillis;
     }
 
     DataFileFreshness updateLatestMillis(long ts) {
       this.latestUpdateMillis = ts;
-      return this;
-    }
-
-    DataFileFreshness updateExpiredSeq(Long seq) {
-      this.latestExpiredSeq = seq;
       return this;
     }
 
@@ -1097,16 +1092,11 @@ public class IcebergTableMaintainer implements TableMaintainer {
         }
       } else {
         partitionFreshness.putIfAbsent(
-            partition,
-            new DataFileFreshness(fileEntry.getFile().dataSequenceNumber(), literal.value())
-                .incTotalCount());
+            partition, new DataFileFreshness(literal.value()).incTotalCount());
       }
       expired = literal.comparator().compare(expireTimestamp, literal.value()) >= 0;
       if (expired) {
-        partitionFreshness.computeIfPresent(
-            partition,
-            (k, v) ->
-                v.updateExpiredSeq(fileEntry.getFile().dataSequenceNumber()).incExpiredCount());
+        partitionFreshness.computeIfPresent(partition, (k, v) -> v.incExpiredCount());
       }
     }
 
@@ -1127,19 +1117,8 @@ public class IcebergTableMaintainer implements TableMaintainer {
             && partitionFreshness.get(contentFile.partition()).expiredDataFileCount
                 == partitionFreshness.get(contentFile.partition()).totalDataFileCount;
       case FILE:
-        if (!contentFile.content().equals(FileContent.DATA)) {
-          long seqUpperBound =
-              partitionFreshness.getOrDefault(
-                      contentFile.partition(),
-                      new DataFileFreshness(Long.MIN_VALUE, Long.MAX_VALUE))
-                  .latestExpiredSeq;
-          // only expire delete files with sequence-number less or equal to expired data file
-          // there may be some dangling delete files, they will be cleaned by
-          // OrphanFilesCleaningProcess
-          return fileEntry.getFile().dataSequenceNumber() <= seqUpperBound;
-        } else {
-          return true;
-        }
+        // a delete file may still apply to a retained data file, so only expire data files here
+        return contentFile.content().equals(FileContent.DATA);
       default:
         return false;
     }
@@ -1175,13 +1154,15 @@ public class IcebergTableMaintainer implements TableMaintainer {
         }
       }
     } else if (type.typeId() == Type.TypeID.STRING) {
+      // Keep the time of day when the pattern has one, so that the upper bound is not moved back
+      // to the start of its day and compared as older than it is.
+      TemporalAccessor parsed = formatter.parse(upperBound.toString());
+      LocalDateTime upperBoundDateTime =
+          parsed.isSupported(ChronoField.HOUR_OF_DAY)
+              ? LocalDateTime.from(parsed)
+              : LocalDate.from(parsed).atStartOfDay();
       literal =
-          Literal.of(
-              LocalDate.parse(upperBound.toString(), formatter)
-                  .atStartOfDay()
-                  .atZone(getDefaultZoneId(field))
-                  .toInstant()
-                  .toEpochMilli());
+          Literal.of(upperBoundDateTime.atZone(getDefaultZoneId(field)).toInstant().toEpochMilli());
     } else if (type.typeId() == Type.TypeID.DATE) {
       if (upperBound instanceof Integer) {
         literal = Literal.of(((Integer) upperBound).longValue() * 24 * 60 * 60 * 1000);

@@ -18,11 +18,43 @@
 
 package org.apache.amoro.config;
 
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Duration;
+import java.util.Locale;
+import java.util.Map;
 
 public class ConfigHelpersTest {
+  @ParameterizedTest
+  @ValueSource(strings = {"en-US", "tr-TR", "az-AZ"})
+  @ResourceLock(Resources.LOCALE)
+  public void testConvertConfigurationKeysIsLocaleIndependent(String languageTag) {
+    Locale originalLocale = Locale.getDefault();
+    try {
+      Locale.setDefault(Locale.forLanguageTag(languageTag));
+      Map<String, String> environment =
+          Map.of(
+              "AMS_ADMIN__USERNAME", "operator",
+              "AMS_DATABASE_USERNAME", "AmoroUser",
+              "AMS_SERVER__EXPOSE__HOST", "LocalHost",
+              "OTHER_ADMIN__USERNAME", "ignored");
+
+      Assertions.assertEquals(
+          Map.of(
+              "admin-username", "operator",
+              "database.username", "AmoroUser",
+              "server-expose-host", "LocalHost"),
+          ConfigHelpers.convertConfigurationKeys("AMS", environment));
+    } finally {
+      Locale.setDefault(originalLocale);
+    }
+  }
+
   @Test
   public void testTimeUtils() {
     assert ConfigHelpers.TimeUtils.formatWithHighestUnit(Duration.ofNanos(1)).equals("1 ns");
