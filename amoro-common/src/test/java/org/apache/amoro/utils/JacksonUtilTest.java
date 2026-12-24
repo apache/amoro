@@ -49,7 +49,10 @@ public class JacksonUtilTest {
 
     String expectedValue =
         "{\"stringValue\":\"abcd\",\"intValue\":3,\"boolValue\":true,\"mapValue\":{\"a\":\"b\"}}";
-    assertEquals(expectedValue, jasonString);
+    // Jackson does not guarantee the order of bean properties, so compare the JSON trees
+    assertEquals(
+        JacksonUtil.parseObject(expectedValue, JsonNode.class),
+        JacksonUtil.parseObject(jasonString, JsonNode.class));
 
     JsonTestBean objReadFromJson = JacksonUtil.parseObject(jasonString, JsonTestBean.class);
     assertEquals(testObject, objReadFromJson);

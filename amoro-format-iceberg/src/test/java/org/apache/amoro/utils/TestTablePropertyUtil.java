@@ -19,6 +19,7 @@
 package org.apache.amoro.utils;
 
 import org.apache.amoro.shade.guava32.com.google.common.collect.Maps;
+import org.apache.amoro.shade.jackson2.com.fasterxml.jackson.databind.JsonNode;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.data.GenericRecord;
@@ -64,8 +65,12 @@ public class TestTablePropertyUtil {
 
   @Test
   public void testEncodePartitionProperties() {
+    // partitions and their properties are kept in hash maps, so compare the JSON trees
     Assert.assertEquals(
-        JSON_VALUE, TablePropertyUtil.encodePartitionProperties(SPEC, PARTITION_PROPERTIES));
+        JacksonUtil.parseObject(JSON_VALUE, JsonNode.class),
+        JacksonUtil.parseObject(
+            TablePropertyUtil.encodePartitionProperties(SPEC, PARTITION_PROPERTIES),
+            JsonNode.class));
   }
 
   @Test
