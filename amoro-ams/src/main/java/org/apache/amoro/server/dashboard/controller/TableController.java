@@ -22,7 +22,6 @@ import static org.apache.amoro.properties.CatalogMetaProperties.CATALOG_TYPE_HIV
 
 import io.javalin.http.Context;
 import org.apache.amoro.Constants;
-import org.apache.amoro.PaimonActions;
 import org.apache.amoro.ServerTableIdentifier;
 import org.apache.amoro.TableFormat;
 import org.apache.amoro.api.CatalogMeta;
@@ -38,6 +37,7 @@ import org.apache.amoro.mixed.CatalogLoader;
 import org.apache.amoro.process.ProcessStatus;
 import org.apache.amoro.properties.CatalogMetaProperties;
 import org.apache.amoro.properties.HiveTableProperties;
+import org.apache.amoro.server.AmoroServiceConstants;
 import org.apache.amoro.server.catalog.CatalogManager;
 import org.apache.amoro.server.catalog.ServerCatalog;
 import org.apache.amoro.server.dashboard.ServerTableDescriptor;
@@ -162,7 +162,9 @@ public class TableController {
           tableManager.getTableRuntimeMata(serverTableIdentifier.get());
       if (tableRuntimeMeta != null) {
         OptimizingStatus status = OptimizingStatus.ofCode(tableRuntimeMeta.getStatusCode());
-        if (status != null) {
+        if (status != null
+            && AmoroServiceConstants.SELF_OPTIMIZING_FORMATS.contains(
+                serverTableIdentifier.get().getFormat())) {
           tableSummary.setOptimizingStatus(status.name());
         }
         org.apache.amoro.table.TableSummary summary = tableRuntimeMeta.getTableSummary();
@@ -787,14 +789,7 @@ public class TableController {
         OptimizingClientPools.getClient(
             AmsUtil.getAMSThriftAddress(serviceConfig, Constants.THRIFT_OPTIMIZING_SERVICE_NAME));
     try {
-      boolean canceled = client.cancelProcess(processId);
-      if (PaimonActions.isSnapshotExpiration(
-          serverTableIdentifier.getFormat(), processMeta.getProcessType())) {
-        Preconditions.checkState(
-            canceled,
-            "Process could not be canceled: it is no longer active or is not managed by this AMS, processId: %s",
-            processId);
-      }
+      client.cancelProcess(processId);
     } catch (TException e) {
       throw new IllegalStateException("Failed to cancel optimizing process:" + e.getMessage());
     }

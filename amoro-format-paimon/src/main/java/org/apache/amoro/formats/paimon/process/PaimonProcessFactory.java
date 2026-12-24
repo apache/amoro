@@ -54,10 +54,13 @@ public class PaimonProcessFactory implements ProcessFactory {
       ConfigOptions.key("expire-snapshots.enabled").booleanType().defaultValue(true);
   public static final ConfigOption<Duration> EXPIRE_INTERVAL =
       ConfigOptions.key("expire-snapshots.interval").durationType().noDefaultValue();
-  public static final StateKey<Long> LAST_SUCCESS_TIME =
-      StateKey.stateKey("paimon.snapshot-expiration.last-success-time").longType().defaultValue(0L);
+  public static final StateKey<Long> LAST_TRIGGER_TIME =
+      StateKey.stateKey("paimon.snapshot-expiration.last-trigger-time").longType().defaultValue(0L);
 
   private final Clock clock;
+  private final Map<Action, ProcessTriggerStrategy> actions = new HashMap<>();
+
+  private ExecuteEngine localEngine;
 
   /** SPI entry point using the system clock. */
   public PaimonProcessFactory() {
@@ -68,9 +71,6 @@ public class PaimonProcessFactory implements ProcessFactory {
   protected PaimonProcessFactory(Clock clock) {
     this.clock = Objects.requireNonNull(clock, "clock");
   }
-
-  private ExecuteEngine localEngine;
-  private final Map<Action, ProcessTriggerStrategy> actions = new HashMap<>();
 
   @Override
   public String name() {
@@ -103,7 +103,7 @@ public class PaimonProcessFactory implements ProcessFactory {
 
   @Override
   public List<StateKey<?>> requiredStates() {
-    return Collections.singletonList(LAST_SUCCESS_TIME);
+    return Collections.singletonList(LAST_TRIGGER_TIME);
   }
 
   @Override
@@ -111,6 +111,11 @@ public class PaimonProcessFactory implements ProcessFactory {
     return actions.isEmpty()
         ? Collections.emptyMap()
         : Collections.singletonMap(TableFormat.PAIMON, Set.copyOf(actions.keySet()));
+  }
+
+  @Override
+  public boolean supportsProcessHistoryExpiration(TableFormat format, Action action) {
+    return format == TableFormat.PAIMON && PaimonActions.EXPIRE_SNAPSHOTS.equals(action);
   }
 
   @Override
@@ -149,7 +154,8 @@ public class PaimonProcessFactory implements ProcessFactory {
       return Optional.empty();
     }
     ProcessTriggerStrategy strategy = actions.get(PaimonActions.EXPIRE_SNAPSHOTS);
-    if (clock.millis() - runtime.getState(LAST_SUCCESS_TIME)
+    long triggerTime = clock.millis();
+    if (triggerTime - runtime.getState(LAST_TRIGGER_TIME)
         < strategy.getTriggerInterval().toMillis()) {
       return Optional.empty();
     }
@@ -164,6 +170,8 @@ public class PaimonProcessFactory implements ProcessFactory {
       }
       return Optional.empty();
     }
+    // Stamping completion would make the next periodic check miss the interval by the run time.
+    runtime.updateState(LAST_TRIGGER_TIME, ignored -> triggerTime);
     return Optional.of(new PaimonSnapshotsExpiringProcess(runtime, localEngine));
   }
 

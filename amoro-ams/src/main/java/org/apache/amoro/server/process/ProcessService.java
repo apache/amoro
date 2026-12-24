@@ -350,7 +350,7 @@ public class ProcessService extends PersistentBase {
    * @param process table process
    */
   private void executeOrTraceProcess(TableProcessStore store, TableProcess process) {
-    if (!isExecutable(store)) {
+    if (DefaultTableProcessStore.isCancellationRequested(store)) {
       LOG.info(
           "Table process {} with identifier {} may have been in canceling or canceled, cancel execute process.",
           store.getProcessId(),
@@ -379,6 +379,7 @@ public class ProcessService extends PersistentBase {
           boolean retryScheduled = false;
           if (scheduler != null
               && store.getStatus() == ProcessStatus.FAILED
+              && !DefaultTableProcessStore.isCancellationRequested(store)
               && store.getRetryNumber() < ActionCoordinatorScheduler.PROCESS_MAX_RETRY_NUMBER
               && process.getTableRuntime() != null) {
             // Only resubmit when the retry transition is accepted; resubmitting a process whose
@@ -418,35 +419,26 @@ public class ProcessService extends PersistentBase {
         store.getProcessId());
   }
 
-  /**
-   * Cancel a process owned by this service for the given table, using the existing lifecycle.
-   *
-   * @param table table identity
-   * @param processId process identifier
-   * @return true if the tracked process transitioned to canceled, false if absent or terminal
-   */
-  public boolean cancelProcess(ServerTableIdentifier table, long processId) {
-    TableProcessHolder holder = getTableProcessInstances(table).get(processId);
-    return holder != null && cancelProcess(holder.getStore(), holder.getProcess());
-  }
-
-  private boolean cancelProcess(TableProcessStore store, TableProcess process) {
-
-    boolean canceled =
-        store.tryTransitState(
-            ProcessStatus.CANCELED,
-            ProcessEvent.CANCEL_REQUESTED,
-            store.getExternalProcessIdentifier(),
-            "Gracefully Canceled.",
-            process.getProcessParameters(),
-            process.getSummary());
-    if (!canceled) {
-      return false;
+  /** Cancel the given process and untrack it on table removal. */
+  private void cancelProcess(TableProcessStore store, TableProcess process) {
+    // Read the plugin outside the transition lock. The engine ID can be assigned mid-attempt
+    // or be empty on both sides of a retry, so it cannot identify the attempt.
+    int summaryRetryNumber = store.getRetryNumber();
+    Map<String, String> summary = null;
+    try {
+      summary = process.getSummary();
+    } catch (RuntimeException e) {
+      LOG.warn("Cannot read summary when canceling table process {}", store.getProcessId(), e);
     }
+    try {
+      DefaultTableProcessStore.cancelOnTableRemoval(store, summaryRetryNumber, summary);
+    } catch (RuntimeException e) {
+      LOG.error("Failed to persist cancellation of table process {}", store.getProcessId(), e);
+    }
+    // A terminal status can reflect a polling failure while the engine still runs.
     untrackTableProcessInstance(
         process.getTableRuntime().getTableIdentifier(), store.getProcessId());
     cancelExecution(store, process);
-    return true;
   }
 
   private void cancelExecution(TableProcessStore store, TableProcess process) {
@@ -460,21 +452,6 @@ public class ProcessService extends PersistentBase {
           process,
           executeEngine.name(),
           store.getProcessId());
-    }
-  }
-
-  /**
-   * Whether the process can be executed.
-   *
-   * @param process table process
-   * @return true if executable
-   */
-  private boolean isExecutable(TableProcessStore process) {
-    if (process.getStatus() == ProcessStatus.CANCELING
-        || process.getStatus() == ProcessStatus.CANCELED) {
-      return false;
-    } else {
-      return true;
     }
   }
 
@@ -725,12 +702,7 @@ public class ProcessService extends PersistentBase {
               .collect(Collectors.toList());
       for (TableProcessHolder holder : processes) {
         if (holder != null) {
-          if (!cancelProcess(holder.getStore(), holder.getProcess())) {
-            untrackTableProcessInstance(
-                tableRuntime.getTableIdentifier(), holder.getStore().getProcessId());
-            // A terminal status can reflect a polling failure while the engine still runs.
-            cancelExecution(holder.getStore(), holder.getProcess());
-          }
+          cancelProcess(holder.getStore(), holder.getProcess());
         }
       }
     }

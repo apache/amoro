@@ -74,9 +74,6 @@ public class PaimonSnapshotsExpiringProcess extends TableProcess implements Loca
       result.put("reported-expired-snapshots", String.valueOf(expired));
       result.put("result-scope", "last-completed-invocation");
       publish(result);
-      stage = "state-update";
-      tableRuntime.updateState(
-          PaimonProcessFactory.LAST_SUCCESS_TIME, ignored -> System.currentTimeMillis());
     } catch (Exception e) {
       result.put("error-stage", stage);
       // Exception messages can contain catalog credentials or signed object-store URLs.

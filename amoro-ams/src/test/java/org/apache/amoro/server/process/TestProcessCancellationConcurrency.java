@@ -19,18 +19,17 @@
 package org.apache.amoro.server.process;
 
 import org.apache.amoro.Action;
-import org.apache.amoro.PaimonActions;
 import org.apache.amoro.ServerTableIdentifier;
 import org.apache.amoro.TableFormat;
 import org.apache.amoro.TableRuntime;
-import org.apache.amoro.config.Configurations;
+import org.apache.amoro.exception.PersistenceException;
 import org.apache.amoro.process.ActionCoordinator;
 import org.apache.amoro.process.LocalExecutionEngine;
 import org.apache.amoro.process.LocalProcess;
 import org.apache.amoro.process.ProcessEvent;
 import org.apache.amoro.process.ProcessStatus;
 import org.apache.amoro.process.TableProcess;
-import org.apache.amoro.server.DefaultOptimizingService;
+import org.apache.amoro.server.persistence.NestedSqlSession;
 import org.apache.amoro.server.persistence.PersistentBase;
 import org.apache.amoro.server.persistence.TableRuntimeMeta;
 import org.apache.amoro.server.persistence.mapper.TableMetaMapper;
@@ -40,29 +39,93 @@ import org.apache.amoro.server.table.DefaultTableRuntimeStore;
 import org.apache.amoro.server.table.DerbyPersistence;
 import org.apache.amoro.server.table.TableService;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 
+import java.lang.reflect.Field;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
-/** Deterministic cancellation races using the real service, store and local execution engine. */
+/** Table removal races using the real service, store and local execution engine. */
 class TestProcessCancellationConcurrency {
   static Stream<TableFormat> formats() {
     return Stream.of(TableFormat.ICEBERG, TableFormat.PAIMON);
   }
 
-  @ParameterizedTest
-  @MethodSource("formats")
-  void cancellationBeforeIdentifierPublicationCancelsQueuedWork(TableFormat format)
-      throws Exception {
+  static Stream<Arguments> formatsWithFlag() {
+    return formats()
+        .flatMap(format -> Stream.of(Arguments.of(format, false), Arguments.of(format, true)));
+  }
+
+  @Test
+  void failedSetupReleasesEngineAndTable() throws Exception {
+    GatedEngine engine = Mockito.spy(new GatedEngine());
+    IllegalStateException failure = new IllegalStateException("Engine startup failed");
+    Mockito.doAnswer(
+            call -> {
+              call.callRealMethod();
+              throw failure;
+            })
+        .when(engine)
+        .open(Mockito.anyMap());
+
+    Assertions.assertSame(
+        failure,
+        Assertions.assertThrows(
+            IllegalStateException.class, () -> new Fixture(TableFormat.ICEBERG, engine)));
+    Mockito.verify(engine).close();
+    // A leaked identifier would make the next fixture fail on the unique table name.
+    try (Fixture next = new Fixture(TableFormat.ICEBERG)) {
+      Assertions.assertNotNull(next.identifier.getId());
+    }
+  }
+
+  @ParameterizedTest(name = "interrupted={0}")
+  @ValueSource(booleans = {false, true})
+  void failedCleanupCanBeRetriedAfterWorkerExits(boolean interrupted) throws Exception {
+    CountDownLatch release = new CountDownLatch(1);
+    try (Fixture f = new Fixture(TableFormat.PAIMON)) {
+      Work blocker = f.work(() -> await(release, 30));
+      f.service.persistTableProcess(blocker);
+      f.engine.submitDirect(blocker);
+      try {
+        await(blocker.started);
+        if (interrupted) {
+          Thread.currentThread().interrupt();
+          Assertions.assertThrows(InterruptedException.class, f::close);
+          Assertions.assertTrue(Thread.interrupted());
+        } else {
+          Assertions.assertThrows(AssertionError.class, () -> f.close(0));
+        }
+        Assertions.assertTrue(f.engine.worker.isShutdown());
+        Assertions.assertFalse(f.engine.worker.isTerminated());
+        Assertions.assertTrue(f.service.awaitTermination(10, TimeUnit.SECONDS));
+        f.assertStatus(ProcessStatus.PENDING);
+      } finally {
+        Thread.interrupted();
+        release.countDown();
+      }
+    }
+    try (Fixture next = new Fixture(TableFormat.ICEBERG)) {
+      Assertions.assertNotNull(next.identifier.getId());
+    }
+  }
+
+  @ParameterizedTest(name = "{0}, failCancellationWrite={1}")
+  @MethodSource("formatsWithFlag")
+  void tableRemovalBeforeIdentifierPublicationCancelsQueuedWork(
+      TableFormat format, boolean failCancellationWrite) throws Exception {
     try (Fixture f = new Fixture(format)) {
       Work blocker = f.work(() -> await(f.releasePool, 30));
       f.engine.submitDirect(blocker);
@@ -72,8 +135,10 @@ class TestProcessCancellationConcurrency {
       await(f.engine.submitted);
       Assertions.assertEquals(0, target.runs.get());
 
-      f.cancelCleanup();
-      Assertions.assertEquals(ProcessStatus.CANCELED, f.service.store.getStatus());
+      f.removeTable(failCancellationWrite);
+      f.assertStatus(failCancellationWrite ? ProcessStatus.PENDING : ProcessStatus.CANCELED);
+      Assertions.assertTrue(f.service.getTableProcessInstances(f.identifier).isEmpty());
+      Assertions.assertEquals(0, f.engine.cancelRequests.get());
       f.engine.releaseSubmit.countDown();
       await(f.engine.canceled);
       Assertions.assertEquals(ProcessStatus.CANCELED, f.engine.getStatus(f.engine.id));
@@ -89,29 +154,234 @@ class TestProcessCancellationConcurrency {
     }
   }
 
-  @ParameterizedTest
-  @MethodSource("formats")
-  void cancellationBetweenFailureAndRetryBecomesCanceled(TableFormat format) throws Exception {
+  @ParameterizedTest(name = "{0}, failCancellationWrite={1}")
+  @MethodSource("formatsWithFlag")
+  void tableRemovalCancelsPublishedExecutionOnce(TableFormat format, boolean failCancellationWrite)
+      throws Exception {
+    Fixture f = new Fixture(format);
+    try (f) {
+      f.service.pause = Pause.AFTER_SUBMIT;
+      f.engine.releaseSubmit.countDown();
+      Work target =
+          f.work(
+              () -> {
+                await(f.releasePool, 30);
+                throw new IllegalStateException("failure after table removal");
+              });
+      f.service.register(f.runtime, target);
+      await(target.started);
+      await(f.service.transitionReached);
+      Assertions.assertEquals(f.engine.id, f.service.store.getExternalProcessIdentifier());
+
+      f.removeTable(failCancellationWrite);
+      Assertions.assertEquals(1, f.engine.cancelRequests.get());
+      await(f.engine.canceled);
+      f.assertStatus(failCancellationWrite ? ProcessStatus.RUNNING : ProcessStatus.CANCELED);
+      Assertions.assertTrue(f.service.getTableProcessInstances(f.identifier).isEmpty());
+    }
+    // Include any compensation performed as the executor exits.
+    Assertions.assertEquals(1, f.engine.cancelRequests.get());
+    Assertions.assertEquals(1, f.engine.submissions.get());
+    Assertions.assertEquals(0, f.service.store.getRetryNumber());
+  }
+
+  @ParameterizedTest(name = "{0}, failCancellationWrite={1}")
+  @MethodSource("formatsWithFlag")
+  void tableRemovalBetweenFailureAndRetryCancels(TableFormat format, boolean failCancellationWrite)
+      throws Exception {
     try (Fixture f = new Fixture(format)) {
       f.service.pause = Pause.AFTER_FAILURE;
       f.engine.releaseSubmit.countDown();
       Work target =
           f.work(
               () -> {
-                throw new IllegalStateException("controlled failure");
+                if (f.engine.submissions.get() == 1) {
+                  throw new IllegalStateException("controlled failure");
+                }
               });
       f.service.register(f.runtime, target);
       await(f.service.transitionReached);
       Assertions.assertEquals(ProcessStatus.FAILED, f.service.store.getStatus());
 
-      f.cancelCleanup();
-      Assertions.assertEquals(ProcessStatus.CANCELED, f.service.store.getStatus());
+      f.removeTable(failCancellationWrite);
+      ProcessStatus expected =
+          failCancellationWrite ? ProcessStatus.FAILED : ProcessStatus.CANCELED;
+      f.assertStatus(expected);
       f.service.releaseTransition.countDown();
       await(f.service.callbackFinished);
-      Assertions.assertEquals(ProcessStatus.CANCELED, f.service.store.getStatus());
+      f.assertStatus(expected);
       Assertions.assertEquals(0, f.service.store.getRetryNumber());
       Assertions.assertEquals(1, f.engine.submissions.get());
       Assertions.assertTrue(f.service.getTableProcessInstances(f.identifier).isEmpty());
+    }
+  }
+
+  @ParameterizedTest(name = "{0}, failCancellationWrite={1}")
+  @MethodSource("formatsWithFlag")
+  void tableRemovalUsesStoredMetadataWhenPluginIsUnavailable(
+      TableFormat format, boolean failCancellationWrite) throws Exception {
+    try (Fixture f = new Fixture(format)) {
+      f.service.pause = Pause.AFTER_FAILURE;
+      f.engine.releaseSubmit.countDown();
+      Work target =
+          Mockito.spy(
+              f.work(
+                  () -> {
+                    await(f.releasePool, 30);
+                    throw new IllegalStateException("first attempt failed");
+                  }));
+      f.service.register(f.runtime, target);
+      // Fail only after submission, so the pause is in COMPLETE_FAILED, not SUBMIT_REQUESTED.
+      await(f.service.runningRecorded);
+      Map<String, String> summary = Map.of("stage", "failed");
+      Mockito.doReturn(summary).when(target).getSummary();
+      f.releasePool.countDown();
+      await(f.service.transitionReached);
+      Assertions.assertEquals(summary, f.assertStatus(ProcessStatus.FAILED).getSummary());
+
+      Mockito.doThrow(IllegalStateException.class).when(target).getProcessParameters();
+      Mockito.doThrow(IllegalStateException.class).when(target).getSummary();
+      f.removeTable(failCancellationWrite);
+      ProcessStatus expected =
+          failCancellationWrite ? ProcessStatus.FAILED : ProcessStatus.CANCELED;
+      Assertions.assertEquals(summary, f.assertStatus(expected).getSummary());
+      f.service.releaseTransition.countDown();
+      await(f.service.callbackFinished);
+      Assertions.assertEquals(1, f.engine.cancelRequests.get());
+      Assertions.assertEquals(summary, f.service.store.getSummary());
+      Assertions.assertEquals(0, f.service.store.getRetryNumber());
+      Assertions.assertEquals(1, f.engine.submissions.get());
+      Assertions.assertTrue(f.service.getTableProcessInstances(f.identifier).isEmpty());
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("formats")
+  void firstPollFailureKeepsItsSummaryOnCancellation(TableFormat format) throws Exception {
+    try (Fixture f = new Fixture(format)) {
+      DefaultTableProcessStore store = f.service.persistTableProcess(f.work(() -> {}));
+      Map<String, String> failure = Map.of("stage", "failed");
+      Assertions.assertTrue(
+          store.tryTransitState(
+              ProcessStatus.FAILED, ProcessEvent.SUBMIT_REQUESTED, "id", "", Map.of(), failure));
+      Assertions.assertEquals(failure, f.assertStatus(ProcessStatus.FAILED).getSummary());
+      Assertions.assertTrue(
+          store.tryTransitState(
+              ProcessStatus.CANCELED, ProcessEvent.CANCEL_REQUESTED, "id", "", Map.of(), null));
+      Assertions.assertEquals(failure, f.assertStatus(ProcessStatus.CANCELED).getSummary());
+    }
+  }
+
+  static Stream<Arguments> failureDuringRemoval() {
+    return formats()
+        .flatMap(
+            format ->
+                Stream.of(
+                    Arguments.of(format, Pause.AFTER_FAILURE, true),
+                    Arguments.of(format, Pause.AFTER_RETRY, true),
+                    Arguments.of(format, Pause.AFTER_RETRY, false)));
+  }
+
+  @ParameterizedTest(name = "{0}, pause={1}, identifierPublished={2}")
+  @MethodSource("failureDuringRemoval")
+  void tableRemovalKeepsFailureRecordedWhileReadingSummary(
+      TableFormat format, Pause pause, boolean identifierPublished) throws Exception {
+    Fixture f = new Fixture(format);
+    try (f) {
+      f.service.pause = pause;
+      Work target =
+          Mockito.spy(
+              f.work(
+                  () -> {
+                    await(f.releasePool, 30);
+                    throw new IllegalStateException("controlled failure");
+                  }));
+      f.service.register(f.runtime, target);
+      await(f.engine.submitted);
+      if (identifierPublished) {
+        f.engine.releaseSubmit.countDown();
+        await(f.service.runningRecorded);
+      } else {
+        // Both the original submission and a newly registered retry can have an empty ID.
+        Assertions.assertEquals(
+            "", f.assertStatus(ProcessStatus.PENDING).getExternalProcessIdentifier());
+      }
+      Map<String, String> failure = Map.of("stage", "failed");
+      // Hold the removal thread until the executor has persisted the failure or started a retry.
+      Thread removing = Thread.currentThread();
+      Mockito.doAnswer(
+              call -> {
+                if (Thread.currentThread() == removing) {
+                  f.releasePool.countDown();
+                  if (!identifierPublished) {
+                    await(target.finished);
+                    f.engine.releaseSubmit.countDown();
+                  }
+                  await(f.service.transitionReached);
+                  Assertions.assertEquals(failure, f.service.store.getSummary());
+                  return Map.of("stage", "running");
+                }
+                return failure;
+              })
+          .when(target)
+          .getSummary();
+
+      f.removeTable();
+      f.service.releaseTransition.countDown();
+      Assertions.assertEquals(failure, f.assertStatus(ProcessStatus.CANCELED).getSummary());
+    }
+    Assertions.assertEquals(pause == Pause.AFTER_RETRY ? 1 : 0, f.service.store.getRetryNumber());
+    Assertions.assertEquals(1, f.engine.submissions.get());
+  }
+
+  @ParameterizedTest
+  @MethodSource("formats")
+  void tableRemovalKeepsCurrentRetrySummaryWhenIdentifierIsPublished(TableFormat format)
+      throws Exception {
+    try (Fixture f = new Fixture(format)) {
+      f.service.pause = Pause.AFTER_RETRY;
+      f.engine.releaseSubmit.countDown();
+      CountDownLatch retryStarted = new CountDownLatch(1);
+      Work target =
+          Mockito.spy(
+              f.work(
+                  () -> {
+                    if (f.engine.submissions.get() == 1) {
+                      throw new IllegalStateException("first attempt failed");
+                    }
+                    retryStarted.countDown();
+                    await(f.releasePool, 30);
+                  }));
+      Map<String, String> failure = Map.of("stage", "failed");
+      Map<String, String> latest = Map.of("expired", "4");
+      Mockito.doReturn(failure).when(target).getSummary();
+      f.service.register(f.runtime, target);
+      await(f.service.transitionReached);
+      TableProcessMeta pending = f.assertStatus(ProcessStatus.PENDING);
+      Assertions.assertEquals(1, pending.getRetryNumber());
+      Assertions.assertEquals("", pending.getExternalProcessIdentifier());
+      Assertions.assertEquals(failure, pending.getSummary());
+
+      // The retry gets its engine ID while removal is reading that same retry's result.
+      Thread removing = Thread.currentThread();
+      Mockito.doAnswer(
+              call -> {
+                if (Thread.currentThread() == removing) {
+                  f.service.releaseTransition.countDown();
+                  await(retryStarted);
+                  await(f.service.retryRunningRecorded);
+                }
+                return latest;
+              })
+          .when(target)
+          .getSummary();
+      f.removeTable();
+      TableProcessMeta canceled = f.assertStatus(ProcessStatus.CANCELED);
+      Assertions.assertEquals(1, canceled.getRetryNumber());
+      Assertions.assertEquals(f.engine.id, canceled.getExternalProcessIdentifier());
+      Assertions.assertEquals(latest, canceled.getSummary());
+      Assertions.assertEquals(1, f.engine.cancelRequests.get());
+      Assertions.assertEquals(2, f.engine.submissions.get());
     }
   }
 
@@ -152,29 +422,6 @@ class TestProcessCancellationConcurrency {
 
   @ParameterizedTest
   @MethodSource("formats")
-  void tableRemovalBetweenFailureAndRetryCancels(TableFormat format) throws Exception {
-    try (Fixture f = new Fixture(format)) {
-      f.service.pause = Pause.AFTER_FAILURE;
-      f.engine.releaseSubmit.countDown();
-      Work target =
-          f.work(
-              () -> {
-                throw new IllegalStateException("controlled failure");
-              });
-      f.service.register(f.runtime, target);
-      await(f.service.transitionReached);
-      f.service.getTableHandlerChain().fireTableRemoved(f.runtime);
-      Assertions.assertEquals(ProcessStatus.CANCELED, f.service.store.getStatus());
-      f.service.releaseTransition.countDown();
-      await(f.service.callbackFinished);
-      Assertions.assertEquals(0, f.service.store.getRetryNumber());
-      Assertions.assertEquals(1, f.engine.submissions.get());
-      Assertions.assertTrue(f.service.getTableProcessInstances(f.identifier).isEmpty());
-    }
-  }
-
-  @ParameterizedTest
-  @MethodSource("formats")
   void tableRemovalCancelsExecutionAfterFinalPollingFailure(TableFormat format) throws Exception {
     try (Fixture f = new Fixture(format)) {
       f.service.pause = Pause.AFTER_FAILURE;
@@ -195,11 +442,10 @@ class TestProcessCancellationConcurrency {
       Assertions.assertEquals(ProcessStatus.FAILED, f.service.store.getStatus());
       Assertions.assertEquals(f.engine.id, f.service.store.getExternalProcessIdentifier());
       Assertions.assertEquals(1, target.finished.getCount());
-      Assertions.assertFalse(f.endpoint.cancelProcess(f.service.store.getProcessId()));
       Assertions.assertEquals(0, f.engine.cancelRequests.get());
       Assertions.assertFalse(f.service.getTableProcessInstances(f.identifier).isEmpty());
 
-      f.service.getTableHandlerChain().fireTableRemoved(f.runtime);
+      f.removeTable();
       Assertions.assertEquals(1, f.engine.cancelRequests.get());
       await(f.engine.canceled);
       Assertions.assertTrue(f.service.getTableProcessInstances(f.identifier).isEmpty());
@@ -215,15 +461,16 @@ class TestProcessCancellationConcurrency {
 
   @ParameterizedTest
   @MethodSource("formats")
-  void completionWinsCancellation(TableFormat format) throws Exception {
+  void tableRemovalAfterCompletionPreservesSuccess(TableFormat format) throws Exception {
     try (Fixture f = new Fixture(format)) {
       f.service.pause = Pause.AFTER_SUCCESS;
       f.engine.releaseSubmit.countDown();
       f.service.register(f.runtime, f.work(() -> {}));
       await(f.service.transitionReached);
-      Assertions.assertFalse(f.endpoint.cancelProcess(f.service.store.getProcessId()));
       Assertions.assertEquals(ProcessStatus.SUCCESS, f.service.store.getStatus());
       Assertions.assertFalse(f.service.getTableProcessInstances(f.identifier).isEmpty());
+      f.removeTable();
+      Assertions.assertTrue(f.service.getTableProcessInstances(f.identifier).isEmpty());
       f.service.releaseTransition.countDown();
       await(f.service.callbackFinished);
       Assertions.assertEquals(ProcessStatus.SUCCESS, f.service.store.getStatus());
@@ -233,16 +480,26 @@ class TestProcessCancellationConcurrency {
 
   @ParameterizedTest
   @MethodSource("formats")
-  void cancellationWinsCompletion(TableFormat format) throws Exception {
+  void tableRemovalBeforeCompletionPreservesCancellation(TableFormat format) throws Exception {
     try (Fixture f = new Fixture(format)) {
       f.service.pause = Pause.BEFORE_SUCCESS;
       f.engine.releaseSubmit.countDown();
-      f.service.register(f.runtime, f.work(() -> {}));
+      Work target = Mockito.spy(f.work(() -> await(f.releasePool, 30)));
+      f.service.register(f.runtime, target);
+      await(f.service.runningRecorded);
+
+      // The engine has a result before the executor can persist COMPLETE_SUCCESS.
+      Map<String, String> summary = Map.of("expired", "4");
+      Mockito.doReturn(summary).when(target).getSummary();
+      f.releasePool.countDown();
       await(f.service.transitionReached);
-      f.cancelCleanup();
+      Assertions.assertNotEquals(summary, f.assertStatus(ProcessStatus.RUNNING).getSummary());
+      Mockito.doThrow(IllegalStateException.class).when(target).getProcessParameters();
+      f.removeTable();
       f.service.releaseTransition.countDown();
       await(f.service.callbackFinished);
-      Assertions.assertEquals(ProcessStatus.CANCELED, f.service.store.getStatus());
+      Assertions.assertEquals(summary, f.assertStatus(ProcessStatus.CANCELED).getSummary());
+      Assertions.assertEquals(summary, f.service.store.getSummary());
       Assertions.assertEquals(0, f.service.store.getRetryNumber());
       Assertions.assertEquals(1, f.engine.submissions.get());
       Assertions.assertTrue(f.service.getTableProcessInstances(f.identifier).isEmpty());
@@ -251,7 +508,9 @@ class TestProcessCancellationConcurrency {
 
   private enum Pause {
     NONE,
+    AFTER_SUBMIT,
     AFTER_FAILURE,
+    AFTER_RETRY,
     BEFORE_SUCCESS,
     AFTER_SUCCESS
   }
@@ -273,81 +532,111 @@ class TestProcessCancellationConcurrency {
   private static class Fixture extends PersistentBase implements AutoCloseable {
     final DerbyPersistence persistence = new DerbyPersistence();
     final CountDownLatch releasePool = new CountDownLatch(1);
-    final GatedEngine engine = new GatedEngine();
+    final GatedEngine engine;
     final ServerTableIdentifier identifier;
     final DefaultTableRuntime runtime;
     final ControlledService service;
-    final DefaultOptimizingService endpoint;
 
     Fixture(TableFormat format) throws Exception {
+      this(format, new GatedEngine());
+    }
+
+    Fixture(TableFormat format, GatedEngine engine) throws Exception {
+      this.engine = engine;
       identifier = ServerTableIdentifier.of("cancel-races", "db", "tbl", format);
-      doAs(TableMetaMapper.class, mapper -> mapper.insertTable(identifier));
-      TableRuntimeMeta meta = new TableRuntimeMeta();
-      meta.setTableId(identifier.getId());
-      meta.setGroupName("default");
-      meta.setStatusCode(0);
-      DefaultTableRuntimeStore state =
-          new DefaultTableRuntimeStore(
-              identifier, meta, DefaultTableRuntime.REQUIRED_STATES, Collections.emptyList());
-      runtime = new DefaultTableRuntime(state, () -> null);
-      state.setTableRuntime(runtime);
       TableService tables = Mockito.mock(TableService.class);
-      Mockito.when(tables.getRuntime(identifier.getId())).thenReturn(runtime);
-      engine.open(Map.of("pool.default.thread-count", "1"));
       ProcessService.ExecuteEngineManager engines =
           Mockito.mock(ProcessService.ExecuteEngineManager.class);
       Mockito.when(engines.installedPlugins()).thenReturn(List.of(engine));
       ActionCoordinator coordinator =
           new MockActionCoordinator(engine) {
             @Override
-            public Action action() {
-              return PaimonActions.EXPIRE_SNAPSHOTS;
-            }
-
-            @Override
             public int parallelism() {
               return 1;
             }
           };
       service = new ControlledService(tables, List.of(coordinator), engines);
-      service.getTableHandlerChain().initialize(Collections.emptyList());
-      endpoint =
-          new DefaultOptimizingService(
-              new Configurations(), null, null, tables, service, null, null);
+      try {
+        doAs(TableMetaMapper.class, mapper -> mapper.insertTable(identifier));
+        TableRuntimeMeta meta = new TableRuntimeMeta();
+        meta.setTableId(identifier.getId());
+        meta.setGroupName("default");
+        meta.setStatusCode(0);
+        DefaultTableRuntimeStore state =
+            new DefaultTableRuntimeStore(
+                identifier, meta, DefaultTableRuntime.REQUIRED_STATES, Collections.emptyList());
+        runtime = new DefaultTableRuntime(state, () -> null);
+        state.setTableRuntime(runtime);
+        Mockito.when(tables.getRuntime(identifier.getId())).thenReturn(runtime);
+        engine.openAndTrackWorker();
+        service.getTableHandlerChain().initialize(Collections.emptyList());
+      } catch (Exception | Error failure) {
+        // No work is submitted during setup. Release partial resources and preserve the failure.
+        try (AutoCloseable table = () -> persistence.clearTable(identifier.getId());
+            AutoCloseable pools = engine::close;
+            AutoCloseable callbacks = service::dispose;
+            AutoCloseable schedulers = this::disposeSchedulers) {
+          throw failure;
+        }
+      }
     }
 
-    void cancelCleanup() {
-      boolean canceled = endpoint.cancelProcess(service.store.getProcessId());
-      if (identifier.getFormat() == TableFormat.ICEBERG) {
-        Assertions.assertFalse(canceled);
-        service.getTableHandlerChain().fireTableRemoved(runtime);
-      } else {
-        Assertions.assertTrue(canceled);
-      }
+    void removeTable() {
+      service.getTableHandlerChain().fireTableRemoved(runtime);
+    }
+
+    void removeTable(boolean failCancellationWrite) {
+      // The executor is paused at a gate, so the next store write belongs to table removal.
+      service.failNextWrite.set(failCancellationWrite);
+      removeTable();
+      Assertions.assertFalse(service.failNextWrite.get(), "Cancellation write was not attempted");
+    }
+
+    TableProcessMeta assertStatus(ProcessStatus expected) {
+      Assertions.assertEquals(expected, service.store.getStatus());
+      TableProcessMeta persisted =
+          getAs(TableProcessMapper.class, m -> m.getProcessMeta(service.store.getProcessId()));
+      Assertions.assertEquals(expected, persisted.getStatus());
+      return persisted;
     }
 
     Work work(Runnable action) {
       return new Work(runtime, engine, action);
     }
 
-    @Override
-    public void close() throws InterruptedException {
-      engine.releaseSubmit.countDown();
-      service.releaseTransition.countDown();
-      service.getTableHandlerChain().fireTableRemoved(runtime);
-      releasePool.countDown();
-      Work marker = work(() -> {});
-      engine.submitDirect(marker);
-      await(marker.finished);
+    private void disposeSchedulers() {
       service
           .getActionCoordinators()
           .values()
           .forEach(schedulers -> schedulers.forEach(ActionCoordinatorScheduler::dispose));
-      endpoint.dispose();
-      service.dispose();
-      engine.close();
-      Assertions.assertTrue(
-          service.awaitTermination(10, TimeUnit.SECONDS), "Process callbacks did not terminate");
+    }
+
+    @Override
+    public void close() throws Exception {
+      close(10);
+    }
+
+    private void close(int timeoutSeconds) throws Exception {
+      // Request all shutdowns before waiting. A retry must not submit to a closed engine.
+      try (AutoCloseable pools = engine::close;
+          AutoCloseable callbacks = service::dispose;
+          AutoCloseable schedulers = this::disposeSchedulers;
+          AutoCloseable unblock = releasePool::countDown) {
+        engine.releaseSubmit.countDown();
+        service.releaseTransition.countDown();
+        removeTable();
+      }
+      try {
+        Assertions.assertTrue(
+            engine.worker.awaitTermination(timeoutSeconds, TimeUnit.SECONDS),
+            "Local worker did not terminate");
+        Assertions.assertTrue(
+            service.awaitTermination(timeoutSeconds, TimeUnit.SECONDS),
+            "Process callbacks did not terminate");
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw e;
+      }
       persistence.clearTable(identifier.getId());
     }
   }
@@ -356,6 +645,9 @@ class TestProcessCancellationConcurrency {
     volatile DefaultTableProcessStore store;
     volatile Pause pause = Pause.NONE;
     final AtomicBoolean paused = new AtomicBoolean();
+    final AtomicBoolean failNextWrite = new AtomicBoolean();
+    final CountDownLatch runningRecorded = new CountDownLatch(1);
+    final CountDownLatch retryRunningRecorded = new CountDownLatch(1);
     final CountDownLatch transitionReached = new CountDownLatch(1);
     final CountDownLatch releaseTransition = new CountDownLatch(1);
     final CountDownLatch completionObserved = new CountDownLatch(1);
@@ -396,6 +688,14 @@ class TestProcessCancellationConcurrency {
               process.getAction(),
               ActionCoordinatorScheduler.PROCESS_MAX_RETRY_NUMBER) {
             @Override
+            protected NestedSqlSession beginSession() {
+              if (failNextWrite.getAndSet(false)) {
+                throw new PersistenceException("Simulated cancellation write failure");
+              }
+              return super.beginSession();
+            }
+
+            @Override
             public boolean tryTransitState(
                 ProcessStatus status,
                 ProcessEvent event,
@@ -408,8 +708,16 @@ class TestProcessCancellationConcurrency {
               }
               boolean accepted =
                   super.tryTransitState(status, event, external, reason, parameters, summary);
+              if (accepted && status == ProcessStatus.RUNNING) {
+                runningRecorded.countDown();
+                if (getRetryNumber() > 0) {
+                  retryRunningRecorded.countDown();
+                }
+              }
               if (accepted
-                  && ((pause == Pause.AFTER_FAILURE && status == ProcessStatus.FAILED)
+                  && ((pause == Pause.AFTER_SUBMIT && event == ProcessEvent.SUBMIT_REQUESTED)
+                      || (pause == Pause.AFTER_FAILURE && status == ProcessStatus.FAILED)
+                      || (pause == Pause.AFTER_RETRY && event == ProcessEvent.RETRY_REQUESTED)
                       || (pause == Pause.AFTER_SUCCESS && status == ProcessStatus.SUCCESS))) {
                 pauseTransition();
               }
@@ -436,6 +744,15 @@ class TestProcessCancellationConcurrency {
 
     boolean failPolling;
     final AtomicInteger polls = new AtomicInteger();
+    ThreadPoolExecutor worker;
+
+    void openAndTrackWorker() throws ReflectiveOperationException {
+      open(Map.of("pool.default.thread-count", "1"));
+      // LocalExecutionEngine.close() clears its pool map before running work necessarily exits.
+      Field pools = LocalExecutionEngine.class.getDeclaredField("pools");
+      pools.setAccessible(true);
+      worker = (ThreadPoolExecutor) ((Map<?, ?>) pools.get(this)).get(DEFAULT_POOL);
+    }
 
     @Override
     public ProcessStatus getStatus(String identifier) {
@@ -482,7 +799,7 @@ class TestProcessCancellationConcurrency {
 
     @Override
     public Action getAction() {
-      return PaimonActions.EXPIRE_SNAPSHOTS;
+      return MockActionCoordinator.DEFAULT_ACTION;
     }
 
     @Override

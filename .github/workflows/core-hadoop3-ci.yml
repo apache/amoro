@@ -68,10 +68,12 @@ jobs:
         run: ./mvnw clean install -pl '!amoro-ams,!dist' -Djacoco.flink.skip=true -B -ntp -Pjava${{ matrix.jdk }} -Pspark-${{ matrix.spark }}
 
       # Standard-directory tests already run in the full build above.
+      # Select the default execution because -Dtest also overrides the separate HMS test filter.
       - name: Test Paimon AMS integration
         if: matrix.spark == '3.5'
         run: |
-          ./mvnw test -pl amoro-ams -am -B -ntp \
+          ./mvnw test-compile surefire:test@default-test jacoco:report@report \
+            -pl amoro-ams -am -B -ntp \
             -Pjava${{ matrix.jdk }},support-paimon-format,spark-3.5,skip-dashboard-build \
             -Dtest=TestPaimonProcessIntegration \
             -Dsurefire.failIfNoSpecifiedTests=false

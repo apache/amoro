@@ -398,13 +398,7 @@ public class PaimonTableDescriptor implements FormatTableDescriptor {
               status,
               limit,
               offset);
-      result
-          .getLeft()
-          .forEach(
-              info ->
-                  info.setAmsCancellationSupported(
-                      PaimonActions.isSnapshotExpiration(
-                          amoroTable.format(), info.getOptimizingType())));
+      result.getLeft().forEach(info -> info.setSummaryOnly(true));
       return result;
     }
     // Temporary solution for Paimon. TODO: Get compaction info from Paimon compaction task

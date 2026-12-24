@@ -163,8 +163,7 @@ public class LocalExecutionEngine implements ExecuteEngine {
     return pools.get(DEFAULT_POOL);
   }
 
-  /** Create a worker pool; subclasses can retain it to await termination in tests. */
-  protected ThreadPoolExecutor newFixedPool(String tag, int size) {
+  private ThreadPoolExecutor newFixedPool(String tag, int size) {
     return new ThreadPoolExecutor(
         size,
         size,

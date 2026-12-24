@@ -19,10 +19,8 @@ under the License.
 
 <script lang="ts" setup>
 import Optimizing from './Optimizing.vue'
-
-defineProps<{ tableType: string }>()
 </script>
 
 <template>
-  <Optimizing :table-type="tableType" process-category="CLEANUP" cancel-modal-title-key="cancelCleanupProcessOptModalTitle" />
+  <Optimizing process-category="CLEANUP" cancel-modal-title-key="cancelCleanupProcessOptModalTitle" />
 </template>

@@ -188,8 +188,7 @@ export default defineComponent({
       (value, oldVal) => {
         const { catalog, db, table } = value
         const { catalog: oldCatalog, db: oldDb, table: oldTable } = oldVal
-        if (catalog !== oldCatalog || db !== oldDb || table !== oldTable) {
-          state.baseInfo.tableType = ''
+        if (`${catalog}${db}${table}` !== `${oldCatalog}${oldDb}${oldTable}`) {
           state.activeKey = 'Details'
           nextTick(() => {
             if (detailRef.value) {
@@ -294,8 +293,7 @@ export default defineComponent({
                   <UFiles :has-partition="baseInfo.hasPartition" />
                 </a-tab-pane>
                 <a-tab-pane v-for="tab in tabConfigs" :key="tab.key" :tab="$t(tab.label)">
-                  <UCleanup v-if="tab.key === 'Cleanup'" :table-type="baseInfo.tableType" />
-                  <component :is="`U${tab.key}`" v-else />
+                  <component :is="`U${tab.key}`" />
                 </a-tab-pane>
               </a-tabs>
             </div>

@@ -81,6 +81,7 @@ import org.junit.platform.launcher.core.LauncherFactory;
 import org.junit.platform.launcher.listeners.SummaryGeneratingListener;
 import org.mockito.Mockito;
 
+import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -151,7 +152,7 @@ class TestPaimonProcessIntegration extends PersistentBase {
         false);
     catalog = new PaimonCatalog(nativeCatalog, "catalog");
     doAs(TableMetaMapper.class, mapper -> mapper.insertTable(identifier));
-    engine.open(Map.of("pool.paimon-expire-snapshots.thread-count", "1"));
+    engine.openAndTrackWorkers();
     factory.open(Map.of("expire-snapshots.interval", "1h"));
     factory.availableExecuteEngines(List.of(engine));
     DefaultTableRuntimeFactory runtimeFactory = new DefaultTableRuntimeFactory();
@@ -253,12 +254,10 @@ class TestPaimonProcessIntegration extends PersistentBase {
         runtime, factory.trigger(runtime, PaimonActions.EXPIRE_SNAPSHOTS).orElseThrow());
     await(() -> rows().size() == 1 && rows().get(0).getStatus() == ProcessStatus.SUCCESS);
     OptimizingProcessInfo info = rows().get(0);
-    Assertions.assertTrue(info.isAmsCancellationSupported());
-    Assertions.assertTrue(
-        new ObjectMapper().valueToTree(info).get("amsCancellationSupported").asBoolean());
+    Assertions.assertTrue(new ObjectMapper().valueToTree(info).get("summaryOnly").asBoolean());
     Assertions.assertEquals("noop", info.getSummary().get("outcome"));
     Assertions.assertEquals("0", info.getSummary().get("reported-expired-snapshots"));
-    Assertions.assertTrue(runtime.getState(PaimonProcessFactory.LAST_SUCCESS_TIME) > 0);
+    Assertions.assertTrue(runtime.getState(PaimonProcessFactory.LAST_TRIGGER_TIME) > 0);
     Assertions.assertEquals(
         Map.of(PaimonActions.EXPIRE_SNAPSHOTS.getName(), "Expire Snapshots"),
         descriptor.getTableProcessTypes(
@@ -292,12 +291,13 @@ class TestPaimonProcessIntegration extends PersistentBase {
     Assertions.assertEquals(7L, table.snapshotManager().earliestSnapshotId());
     Assertions.assertEquals(6, table.changelogManager().safelyGetAllChangelogs().size());
     Assertions.assertEquals(List.of(1, 2, 3, 4, 5, 6, 7, 8), readIds(table));
-    Assertions.assertTrue(runtime.getState(PaimonProcessFactory.LAST_SUCCESS_TIME) > 0);
+    Assertions.assertTrue(runtime.getState(PaimonProcessFactory.LAST_TRIGGER_TIME) > 0);
     await(() -> service.getTableProcessInstances(identifier).isEmpty());
   }
 
   @Test
   void failureSummaryIsPersistedAndRetriesAreBounded() throws Exception {
+    Mockito.when(clock.millis()).thenReturn(4_000_000L);
     nativeCatalog.alterTable(
         Identifier.create("db", "tbl"),
         SchemaChange.setOption("snapshot.expire.limit", "0"),
@@ -317,7 +317,9 @@ class TestPaimonProcessIntegration extends PersistentBase {
                 TableProcessMapper.class,
                 mapper -> mapper.getProcessMeta(Long.parseLong(info.getProcessId())))
             .getRetryNumber());
-    Assertions.assertEquals(0L, runtime.getState(PaimonProcessFactory.LAST_SUCCESS_TIME));
+    Assertions.assertEquals(4_000_000L, runtime.getState(PaimonProcessFactory.LAST_TRIGGER_TIME));
+    Assertions.assertTrue(factory.trigger(runtime, PaimonActions.EXPIRE_SNAPSHOTS).isEmpty());
+    Mockito.when(clock.millis()).thenReturn(4_000_000L + Duration.ofHours(1).toMillis());
     Assertions.assertTrue(factory.trigger(runtime, PaimonActions.EXPIRE_SNAPSHOTS).isPresent());
   }
 
@@ -346,7 +348,7 @@ class TestPaimonProcessIntegration extends PersistentBase {
     await(() -> rows().get(0).getStatus() == ProcessStatus.SUCCESS);
     Assertions.assertEquals("42", rows().get(0).getProcessId());
     Assertions.assertEquals("skipped", rows().get(0).getSummary().get("outcome"));
-    Assertions.assertEquals(0L, runtime.getState(PaimonProcessFactory.LAST_SUCCESS_TIME));
+    Assertions.assertEquals(0L, runtime.getState(PaimonProcessFactory.LAST_TRIGGER_TIME));
     await(() -> service.getTableProcessInstances(identifier).isEmpty());
   }
 
@@ -374,6 +376,7 @@ class TestPaimonProcessIntegration extends PersistentBase {
         DefaultTableRuntimeFactory runtimes = new DefaultTableRuntimeFactory();
         runtimes.initialize(manager.installedPlugins());
         Assertions.assertTrue(runtimes.accept(identifier, Map.of()).isEmpty());
+        Assertions.assertFalse(runtimes.historyExpirationActions().containsKey(TableFormat.PAIMON));
       }
     }
     PluginConfiguration enabled =
@@ -387,33 +390,34 @@ class TestPaimonProcessIntegration extends PersistentBase {
       runtimes.initialize(manager.installedPlugins());
       Assertions.assertTrue(runtimes.accept(identifier, Map.of()).isPresent());
       Assertions.assertEquals(1, runtimes.supportedCoordinators().size());
+      Assertions.assertEquals(
+          Set.of(PaimonActions.EXPIRE_SNAPSHOTS),
+          runtimes.historyExpirationActions().get(TableFormat.PAIMON));
     }
   }
 
   @Test
-  void cancelServiceEntryCancelsPaimonCleanup() throws Exception {
+  void optimizingServiceDoesNotCancelPaimonCleanup() throws Exception {
     TableProcess process = factory.trigger(runtime, PaimonActions.EXPIRE_SNAPSHOTS).orElseThrow();
     loadEntered = new CountDownLatch(1);
     releaseLoad = new CountDownLatch(1);
     TableService tables = Mockito.mock(TableService.class);
     Mockito.when(tables.getRuntime(identifier.getId())).thenReturn(runtime);
     DefaultOptimizingService endpoint =
-        new DefaultOptimizingService(new Configurations(), null, null, tables, service, null, null);
+        new DefaultOptimizingService(new Configurations(), null, null, tables, null, null);
     try {
       service.register(runtime, process);
       Assertions.assertTrue(loadEntered.await(10, TimeUnit.SECONDS));
       await(() -> rows().size() == 1 && rows().get(0).getStatus() == ProcessStatus.RUNNING);
       long processId = Long.parseLong(rows().get(0).getProcessId());
-      Assertions.assertTrue(endpoint.cancelProcess(processId));
-      Assertions.assertEquals(ProcessStatus.CANCELED, rows().get(0).getStatus());
-      Assertions.assertTrue(service.getTableProcessInstances(identifier).isEmpty());
       Assertions.assertFalse(endpoint.cancelProcess(processId));
-      Assertions.assertFalse(endpoint.cancelProcess(Long.MAX_VALUE));
+      Assertions.assertEquals(ProcessStatus.RUNNING, rows().get(0).getStatus());
+      Assertions.assertTrue(service.getTableProcessInstances(identifier).containsKey(processId));
     } finally {
       releaseLoad.countDown();
-      await(() -> process.getSummary().containsKey("outcome"));
       endpoint.dispose();
     }
+    await(() -> rows().get(0).getStatus() == ProcessStatus.SUCCESS);
   }
 
   @Test
@@ -435,42 +439,42 @@ class TestPaimonProcessIntegration extends PersistentBase {
   }
 
   @Test
-  void periodicSchedulerWaitsForStartupAndSuccessInterval() throws Exception {
+  void periodicSchedulerWaitsForStartupAndTriggerInterval() throws Exception {
     loadEntered = new CountDownLatch(1);
     releaseLoad = new CountDownLatch(1);
     gateLocalLoad = true;
     factory.controlChecks = true;
+    Mockito.when(clock.millis()).thenReturn(10_000L);
     long started = startPeriodicScheduling(1_000);
 
     Check first = factory.nextCheck();
     Assertions.assertTrue(first.started - started >= Duration.ofSeconds(11).toNanos());
     Assertions.assertTrue(first.proceed().isPresent());
+    Assertions.assertEquals(10_000L, runtime.getState(PaimonProcessFactory.LAST_TRIGGER_TIME));
     Assertions.assertTrue(loadEntered.await(10, TimeUnit.SECONDS));
 
     // The real scheduler continues checking while the first local invocation is blocked.
     Check second = factory.nextCheck();
     Assertions.assertTrue(second.started - first.finished >= Duration.ofSeconds(1).toNanos());
+    Mockito.when(clock.millis()).thenReturn(11_000L);
     Assertions.assertTrue(second.proceed().isPresent());
     Check third = factory.nextCheck();
     Assertions.assertEquals(1, rows().size(), "An in-flight action must not be registered twice");
-    Assertions.assertEquals(0L, runtime.getState(PaimonProcessFactory.LAST_SUCCESS_TIME));
+    // The factory stamps a trigger before ProcessService checks for an in-flight action.
+    Assertions.assertEquals(11_000L, runtime.getState(PaimonProcessFactory.LAST_TRIGGER_TIME));
+    Mockito.when(clock.millis()).thenReturn(11_999L);
     releaseLoad.countDown();
-    await(() -> runtime.getState(PaimonProcessFactory.LAST_SUCCESS_TIME) > 0);
-    long successTime = runtime.getState(PaimonProcessFactory.LAST_SUCCESS_TIME);
-    Mockito.when(clock.millis()).thenReturn(successTime + 999);
-    Assertions.assertTrue(third.proceed().isEmpty(), "A check just after success must be skipped");
-
-    // Another real scheduler interval can pass while the injected time remains below the boundary.
-    Check fourth = factory.nextCheck();
-    Assertions.assertTrue(fourth.started - third.finished >= Duration.ofSeconds(1).toNanos());
-    Assertions.assertTrue(fourth.proceed().isEmpty());
-
-    // Completion tracing has its own polling interval. Let it finish before the next check.
     await(() -> rows().get(0).getStatus() == ProcessStatus.SUCCESS);
     await(() -> service.getTableProcessInstances(identifier).isEmpty());
-    Mockito.when(clock.millis()).thenReturn(successTime + 1_000);
-    Check fifth = factory.nextCheck();
-    Assertions.assertTrue(fifth.proceed().isPresent());
+    Assertions.assertEquals(11_000L, runtime.getState(PaimonProcessFactory.LAST_TRIGGER_TIME));
+    Assertions.assertTrue(third.proceed().isEmpty());
+
+    // The next trigger is due just 1 ms after completion on the controlled clock.
+    Check fourth = factory.nextCheck();
+    Assertions.assertTrue(fourth.started - third.finished >= Duration.ofSeconds(1).toNanos());
+    Mockito.when(clock.millis()).thenReturn(12_000L);
+    Assertions.assertTrue(fourth.proceed().isPresent());
+    Assertions.assertEquals(12_000L, runtime.getState(PaimonProcessFactory.LAST_TRIGGER_TIME));
     await(
         () ->
             rows().size() == 2
@@ -600,8 +604,8 @@ class TestPaimonProcessIntegration extends PersistentBase {
       if (nativeStillRunning) {
         Assertions.assertTrue(nativeReadEntered.await(10, TimeUnit.SECONDS));
         await(() -> rows().size() == 1 && rows().get(0).getStatus() == ProcessStatus.RUNNING);
-        Assertions.assertTrue(
-            service.cancelProcess(identifier, Long.parseLong(rows().get(0).getProcessId())));
+        service.getTableHandlerChain().fireTableRemoved(runtime);
+        Assertions.assertEquals(ProcessStatus.CANCELED, rows().get(0).getStatus());
       } else {
         Assertions.assertTrue(service.callbackEntered.await(10, TimeUnit.SECONDS));
       }
@@ -650,37 +654,10 @@ class TestPaimonProcessIntegration extends PersistentBase {
 
   @Test
   void cleanupTimeoutPreservesResourcesUntilSchedulerExits() throws Exception {
-    CountDownLatch entered = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
     AtomicReference<Thread> schedulerThread = new AtomicReference<>();
-    catalog = Mockito.spy(catalog);
-    Mockito.doAnswer(
-            call -> {
-              if (Thread.currentThread().getName().startsWith("async-")) {
-                schedulerThread.set(Thread.currentThread());
-                entered.countDown();
-                // Model catalog IO that cannot respond to cancellation until the read completes.
-                boolean released = false;
-                while (!released) {
-                  try {
-                    release.await();
-                    released = true;
-                  } catch (InterruptedException ignored) {
-                    // The regression releases the external operation in finally.
-                  }
-                }
-                throw new IllegalStateException("Test catalog read released");
-              }
-              return call.callRealMethod();
-            })
-        .when(catalog)
-        .loadTable("db", "tbl");
     try {
-      startPeriodicScheduling(100);
-      Assertions.assertTrue(entered.await(20, TimeUnit.SECONDS));
-      // Keep the production scheduler's real 30s + 30s stop path. Only the fixture's
-      // additional wait is zero, so the still-blocked worker deterministically times out.
-      schedulerWaitTimeout = Duration.ZERO;
+      startSchedulerWithBlockedRead(release, schedulerThread);
       AssertionError failure = Assertions.assertThrows(AssertionError.class, this::close);
       Assertions.assertTrue(failure.getMessage().contains("Scheduler worker did not terminate"));
       Assertions.assertFalse(resourcesCleared.isDone());
@@ -775,6 +752,7 @@ class TestPaimonProcessIntegration extends PersistentBase {
               if (Thread.currentThread().getName().startsWith("async-")) {
                 worker.set(Thread.currentThread());
                 entered.countDown();
+                // Model catalog IO that cannot respond to cancellation until the read completes.
                 Assertions.assertTrue(
                     Uninterruptibles.awaitUninterruptibly(release, 3, TimeUnit.MINUTES),
                     "External read gate timed out");
@@ -786,6 +764,8 @@ class TestPaimonProcessIntegration extends PersistentBase {
         .loadTable("db", "tbl");
     startPeriodicScheduling(100);
     Assertions.assertTrue(entered.await(20, TimeUnit.SECONDS));
+    // Keep the production scheduler's real 30s + 30s stop path. Only the fixture's
+    // additional wait is zero, so the still-blocked worker deterministically times out.
     schedulerWaitTimeout = Duration.ZERO;
   }
 
@@ -802,11 +782,15 @@ class TestPaimonProcessIntegration extends PersistentBase {
     private final List<ThreadPoolExecutor> workers = new ArrayList<>();
     private final CompletableFuture<Void> draining = new CompletableFuture<>();
 
-    @Override
-    protected ThreadPoolExecutor newFixedPool(String tag, int size) {
-      ThreadPoolExecutor pool = super.newFixedPool(tag, size);
-      workers.add(pool);
-      return pool;
+    void openAndTrackWorkers() throws ReflectiveOperationException {
+      super.open(Map.of("pool.paimon-expire-snapshots.thread-count", "1"));
+      // close() clears the pool map. Keep the executors in the fixture for termination waits.
+      Field field = LocalExecutionEngine.class.getDeclaredField("pools");
+      field.setAccessible(true);
+      Map<?, ?> pools = (Map<?, ?>) field.get(this);
+      Assertions.assertEquals(
+          Set.of(DEFAULT_POOL, PaimonSnapshotsExpiringProcess.TAG), pools.keySet());
+      pools.values().forEach(pool -> workers.add((ThreadPoolExecutor) pool));
     }
 
     void awaitWorkers() throws InterruptedException {

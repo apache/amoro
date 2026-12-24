@@ -64,10 +64,12 @@ on the default branch. Install the Paimon format module (build AMS with
       expire-snapshots.interval: "1h"
 ```
 
-The distributed configuration disables this plugin. The plugin property
-`expire-snapshots.enabled` defaults to `true`; setting it to `false` prevents registration of the
-snapshot-expiration action. An explicit positive interval of at least
-one millisecond is required; without it, snapshot expiration remains disabled.
+The distributed configuration disables the `paimon` plugin. The plugin property
+`expire-snapshots.enabled` defaults to `true`. Set it to `false` to disable the action.
+When both the plugin and the action are enabled, set `expire-snapshots.interval` to a duration
+of at least one millisecond. If you omit the interval, AMS skips registration of the action.
+An invalid interval, including a duration shorter than one millisecond, prevents the AMS
+optimizing service from starting.
 Restart AMS after changing plugin configuration.
 
 Add `pool.paimon-expire-snapshots.thread-count: 1` to the existing `local` execution engine's
@@ -118,37 +120,44 @@ separate native changelog maintenance when needed; setting changelog retention a
 make AMS enforce that retention limit.
 
 Choose the interval and native expiration limit according to snapshot generation rate, storage
-load and retention needs. The interval controls scheduling checks, not guaranteed cleanup
-completion frequency. Checks also respect the last successful execution time, so asynchronous
-execution can make the effective period approach twice the configured interval; queuing and
-failures can extend it further. The expiration limit applies to each attempt, not the cumulative
-work across retries. A task can retry up to three times after its initial attempt; later scheduling
-checks can create new tasks even after these retries are exhausted.
+load and retention needs. AMS measures the interval from the last trigger. For example, if
+AMS triggers expiration at 10:00 and it finishes at 10:05, the next hourly check at 11:00
+can start a new task.
 
-### Viewing and canceling tasks
+Each attempt has its own expiration limit. AMS can retry a failed task up to three times.
+Retries and recovery do not reset the scheduling interval. Later checks can create a new task
+after retries are exhausted.
 
-The table's **Cleanup** tab lists AMS tasks and their latest-attempt summaries:
+### Viewing tasks
+
+Expand a task in the table's **Cleanup** tab to see its latest recorded summary.
+`process.history-data-keep-time` controls how long AMS keeps task history, measured from task
+creation (seven days by default). `self-optimizing.runtime-data-expire-interval` controls how
+often AMS checks for expired records.
+
+While the snapshot expiration action is registered, AMS removes expired records for completed
+tasks, even if you disable the action on the table. AMS keeps failed tasks until they exhaust
+their retries. This cleanup leaves other actions on the same table untouched. Snapshot retention
+settings do not affect how long AMS keeps task history.
 
 - `outcome=executed` or `noop` means the native method returned a positive count or zero.
   `reported-expired-snapshots` is Paimon's reported snapshot result, not a verified deleted-file
   count or reclaimed byte count. Normal return does not prove every file deletion succeeded.
-- `outcome=skipped` means eligibility changed before execution; no expiration was invoked and
-  the last successful cleanup time is unchanged.
+- `outcome=skipped` means eligibility changed before execution. AMS skipped expiration for
+  this attempt.
 - `error-stage` and `error-message` identify a failure. A failed task may already have expired
-  snapshots. Retrying replaces the previous attempt's summary; this is not a complete attempt history.
-
-In the Cleanup tab, expand an AMS-managed Paimon snapshot expiration task to see its summary.
-Users with write permission can cancel a running task from that row. A repeated request or a
-request for a completed task returns an error. Cancellation prevents pending retries of that task,
-but later scheduling checks can create another task. To stop future automatic expiration for a
-table, set `amoro.expire-snapshots.enabled=false`.
+  snapshots. Each retry can replace the previous summary.
+- If AMS cancels a task when it stops managing a table, it saves the latest available summary.
+  If the task can no longer report its result, the summary can be empty or show an earlier attempt.
 
 ### Known limitations
 
-- Cancellation or disabling table maintenance does not guarantee that an already-started cleanup
-  stops immediately. Files already deleted stay deleted. The default single-threaded Paimon pool
-  queues a replacement task; with multiple threads, a replacement can run while the canceled task
-  finishes.
+- The interval controls scheduling checks. AMS skips a run while a previous task is pending,
+  submitted or running. A new check can overlap with a retry after a failure.
+  Queuing, execution and status polling can delay the next run.
+- AMS does not support manual cancellation of Paimon snapshot expiration. Set
+  `amoro.expire-snapshots.enabled=false` to stop future runs for a table. This does not
+  interrupt an expiration already in progress or restore deleted files.
 - A successful task can have an empty finish time, and its displayed duration can continue to
   increase on refresh.
 - A task still recorded as `PENDING` when AMS stops remains in the history as `PENDING` after

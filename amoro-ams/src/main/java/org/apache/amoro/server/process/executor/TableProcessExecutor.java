@@ -24,6 +24,7 @@ import org.apache.amoro.process.ProcessStatus;
 import org.apache.amoro.process.TableProcess;
 import org.apache.amoro.process.TableProcessStore;
 import org.apache.amoro.server.persistence.PersistentBase;
+import org.apache.amoro.server.process.DefaultTableProcessStore;
 import org.apache.amoro.shade.guava32.com.google.common.base.Strings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -61,7 +62,7 @@ public class TableProcessExecutor extends PersistentBase implements Runnable {
     ProcessStatus status;
     String message = "";
 
-    if (isTableProcessCanceling(store.getStatus())) {
+    if (DefaultTableProcessStore.isCancellationRequested(store)) {
       LOG.info(
           "Table process {} with identifier {} may have been in canceling, exit submit process.",
           store.getProcessId(),
@@ -85,7 +86,7 @@ public class TableProcessExecutor extends PersistentBase implements Runnable {
         }
 
         validateIdentifier(externalProcessIdentifier);
-        if (isTableProcessCanceling(store.getStatus())) {
+        if (DefaultTableProcessStore.isCancellationRequested(store)) {
           return;
         }
 
@@ -113,7 +114,7 @@ public class TableProcessExecutor extends PersistentBase implements Runnable {
         }
 
         while (isTableProcessExecuting(status)) {
-          if (isTableProcessCanceling(store.getStatus())) {
+          if (DefaultTableProcessStore.isCancellationRequested(store)) {
             LOG.info(
                 "Table process {} with identifier {} may have been in canceling, exit submit process.",
                 store.getProcessId(),
@@ -188,7 +189,7 @@ public class TableProcessExecutor extends PersistentBase implements Runnable {
       // ProcessService cancels the recorded identifier. Compensate only when cancellation
       // won before this attempt's identifier was recorded, before a callback can start a retry.
       if (!Strings.isNullOrEmpty(externalProcessIdentifier)
-          && isTableProcessCanceling(store.getStatus())
+          && DefaultTableProcessStore.isCancellationRequested(store)
           && !externalProcessIdentifier.equals(store.getExternalProcessIdentifier())) {
         try {
           executeEngine.tryCancelTableProcess(tableProcess, externalProcessIdentifier);
@@ -231,16 +232,6 @@ public class TableProcessExecutor extends PersistentBase implements Runnable {
               "The process %s is submitted or recovered from a illegal external process identifier.",
               tableProcess));
     }
-  }
-
-  /**
-   * Whether a process is in canceling/canceled status.
-   *
-   * @param status process status
-   * @return true if canceling/canceled
-   */
-  private boolean isTableProcessCanceling(ProcessStatus status) {
-    return (status == ProcessStatus.CANCELING || status == ProcessStatus.CANCELED);
   }
 
   /**

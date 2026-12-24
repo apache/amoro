@@ -35,7 +35,7 @@ public class TableProcessMeta {
   private String processType;
   private String processStage;
   private String executionEngine;
-  private int retryNumber;
+  private volatile int retryNumber;
   private long createTime;
   private long finishTime;
   private String failMessage;

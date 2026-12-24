@@ -19,6 +19,7 @@
 package org.apache.amoro.server.dashboard;
 
 import org.apache.amoro.AmoroTable;
+import org.apache.amoro.IcebergActions;
 import org.apache.amoro.PaimonActions;
 import org.apache.amoro.ServerTableIdentifier;
 import org.apache.amoro.TableFormat;
@@ -78,7 +79,7 @@ class TestTableProcessQuery extends PersistentBase {
     Assertions.assertEquals(2, page.getRight());
     OptimizingProcessInfo result = page.getLeft().get(0);
     Assertions.assertEquals("12", result.getProcessId());
-    Assertions.assertFalse(asDashboardJson(result).containsKey("amsCancellationSupported"));
+    Assertions.assertFalse(asDashboardJson(result).containsKey("summaryOnly"));
     Assertions.assertEquals("catalog", result.getCatalogName());
     Assertions.assertEquals("db", result.getDbName());
     Assertions.assertEquals("tbl", result.getTableName());
@@ -98,13 +99,18 @@ class TestTableProcessQuery extends PersistentBase {
     Assertions.assertEquals(
         0, query.list(table, List.of(action), "unknown", null, 10, 0).getRight());
     Assertions.assertEquals(0, query.list(table, List.of(action), null, null, 10, 50).getRight());
+
+    persistence.clearTable(table.getId());
+    Assertions.assertEquals(0, query.list(table, List.of(action), null, null, 10, 0).getRight());
+    Assertions.assertEquals(
+        1, query.list(otherTable, List.of(action), null, null, 10, 0).getRight());
   }
 
   @Test
   void serverRoutingRetainsIcebergTypePriorityAndOptimizationMetrics() {
     table.setFormat(TableFormat.ICEBERG);
     doAs(TableMetaMapper.class, mapper -> mapper.insertTable(table));
-    insert(table.getId(), 11, action, ProcessStatus.SUCCESS);
+    String expireSnapshots = IcebergActions.EXPIRE_SNAPSHOTS.getName();
     Map<String, String> metrics =
         Map.of(
             MetricsSummary.INPUT_DATA_FILES,
@@ -115,21 +121,8 @@ class TestTableProcessQuery extends PersistentBase {
             "1",
             MetricsSummary.OUTPUT_DATA_SIZE,
             "10");
-    doAs(
-        TableProcessMapper.class,
-        mapper ->
-            mapper.insertProcess(
-                table.getId(),
-                12L,
-                "",
-                ProcessStatus.SUCCESS,
-                "MINOR",
-                "default",
-                "local",
-                0,
-                1000L,
-                Map.of(),
-                metrics));
+    insert(table.getId(), 11, expireSnapshots, ProcessStatus.SUCCESS, metrics);
+    insert(table.getId(), 12, "MINOR", ProcessStatus.SUCCESS, metrics);
     AmoroTable<?> iceberg = Mockito.mock(AmoroTable.class);
     Mockito.when(iceberg.id()).thenReturn(TableIdentifier.of("catalog", "db", "tbl"));
     Mockito.when(iceberg.format()).thenReturn(TableFormat.ICEBERG);
@@ -140,10 +133,14 @@ class TestTableProcessQuery extends PersistentBase {
     ServerTableDescriptor descriptor =
         new ServerTableDescriptor(catalogs, Mockito.mock(TableManager.class), new Configurations());
     org.apache.amoro.api.TableIdentifier id = iceberg.id().buildTableIdentifier();
-    OptimizingProcessInfo cleanup =
-        descriptor.getOptimizingProcessesInfo(id, null, "CLEANUP", null, 10, 0).getLeft().get(0);
-    Assertions.assertEquals("11", cleanup.getProcessId());
-    Assertions.assertFalse(asDashboardJson(cleanup).containsKey("amsCancellationSupported"));
+    for (String type : new String[] {null, expireSnapshots}) {
+      OptimizingProcessInfo cleanup =
+          descriptor.getOptimizingProcessesInfo(id, type, "CLEANUP", null, 10, 0).getLeft().get(0);
+      Assertions.assertEquals("11", cleanup.getProcessId());
+      Assertions.assertFalse(asDashboardJson(cleanup).containsKey("summaryOnly"));
+      Assertions.assertEquals(4, cleanup.getInputFiles().getFileCnt());
+      Assertions.assertEquals(10L, cleanup.getOutputFiles().getTotalSize());
+    }
     for (String category : new String[] {"CLEANUP", "OPTIMIZING", null}) {
       OptimizingProcessInfo minor =
           descriptor
@@ -203,7 +200,7 @@ class TestTableProcessQuery extends PersistentBase {
         Assertions.assertEquals("native-record", entry.getProcessId());
         Assertions.assertEquals(action, entry.getOptimizingType());
         Assertions.assertEquals(ProcessStatus.RUNNING, entry.getStatus());
-        Assertions.assertFalse(asDashboardJson(entry).containsKey("amsCancellationSupported"));
+        Assertions.assertFalse(asDashboardJson(entry).containsKey("summaryOnly"));
       }
     } finally {
       thread.setContextClassLoader(original);
@@ -238,6 +235,15 @@ class TestTableProcessQuery extends PersistentBase {
   }
 
   private void insert(long tableId, long processId, String type, ProcessStatus status) {
+    insert(tableId, processId, type, status, Map.of("outcome", "noop"));
+  }
+
+  private void insert(
+      long tableId,
+      long processId,
+      String type,
+      ProcessStatus status,
+      Map<String, String> summary) {
     doAs(
         TableProcessMapper.class,
         mapper ->
@@ -252,6 +258,6 @@ class TestTableProcessQuery extends PersistentBase {
                 0,
                 1000L,
                 Collections.emptyMap(),
-                Map.of("outcome", "noop")));
+                summary));
   }
 }

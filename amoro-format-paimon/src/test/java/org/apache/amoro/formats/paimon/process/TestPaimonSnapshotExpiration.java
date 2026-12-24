@@ -31,9 +31,11 @@ import org.apache.amoro.metrics.MetricRegistry;
 import org.apache.amoro.process.LocalExecutionEngine;
 import org.apache.amoro.process.LocalProcess;
 import org.apache.amoro.process.ProcessFactory;
+import org.apache.amoro.process.ProcessStatus;
 import org.apache.amoro.process.RecoverProcessFailedException;
 import org.apache.amoro.process.TableProcess;
 import org.apache.amoro.process.TableProcessStore;
+import org.apache.amoro.shade.guava32.com.google.common.util.concurrent.Uninterruptibles;
 import org.apache.amoro.table.StateKey;
 import org.apache.amoro.table.TableMetaStore;
 import org.apache.hadoop.conf.Configuration;
@@ -77,13 +79,23 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.ServiceLoader;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
@@ -134,7 +146,7 @@ class TestPaimonSnapshotExpiration {
     Assertions.assertEquals("executed", process.getSummary().get("outcome"));
     Assertions.assertEquals("1", process.getSummary().get("reported-expired-snapshots"));
     Assertions.assertEquals("2", process.getSummary().get("snapshot.num-retained.max"));
-    Assertions.assertTrue(runtime.getState(PaimonProcessFactory.LAST_SUCCESS_TIME) > 0);
+    Assertions.assertEquals(0L, runtime.getState(PaimonProcessFactory.LAST_TRIGGER_TIME));
     Assertions.assertEquals(List.of(1, 2, 3, 4), readIds(table()));
     process.run();
     Assertions.assertEquals(3L, table().snapshotManager().earliestSnapshotId());
@@ -187,7 +199,7 @@ class TestPaimonSnapshotExpiration {
     Assertions.assertEquals("executed", process.getSummary().get("outcome"));
     Assertions.assertEquals("6", process.getSummary().get("reported-expired-snapshots"));
     Assertions.assertEquals(7L, table().snapshotManager().earliestSnapshotId());
-    Assertions.assertTrue(runtime.getState(PaimonProcessFactory.LAST_SUCCESS_TIME) > 0);
+    Assertions.assertTrue(runtime.getState(PaimonProcessFactory.LAST_TRIGGER_TIME) > 0);
     Assertions.assertEquals(List.of(1L, 2L, 3L, 4L, 5L, 6L), archivedChangelogIds());
     Assertions.assertEquals(List.of(1, 2, 3, 4, 5, 6, 7, 8), readIds(table()));
 
@@ -247,13 +259,89 @@ class TestPaimonSnapshotExpiration {
     Runtime runtime = new Runtime();
     PaimonProcessFactory factory = factory();
     TableProcess process = factory.trigger(runtime, PaimonActions.EXPIRE_SNAPSHOTS).orElseThrow();
+    long triggerTime = runtime.getState(PaimonProcessFactory.LAST_TRIGGER_TIME);
+    Assertions.assertTrue(triggerTime > 0);
     original.alterTable(id, SchemaChange.setOption(key, value), false);
     ((LocalProcess) process).run();
     Assertions.assertEquals("skipped", process.getSummary().get("outcome"));
     Assertions.assertEquals(reason, process.getSummary().get("skip-reason"));
     Assertions.assertFalse(process.getSummary().containsKey("reported-expired-snapshots"));
-    Assertions.assertEquals(0L, runtime.getState(PaimonProcessFactory.LAST_SUCCESS_TIME));
+    Assertions.assertEquals(triggerTime, runtime.getState(PaimonProcessFactory.LAST_TRIGGER_TIME));
     Assertions.assertTrue(factory.trigger(runtime, PaimonActions.EXPIRE_SNAPSHOTS).isEmpty());
+  }
+
+  @ParameterizedTest
+  @CsvSource({"tbl,false", "tbl,true", "tbl$snapshots,false"})
+  void inFlightReadCannotReenableExpiration(String name, boolean checkExists) throws Exception {
+    String enabled = "amoro.expire-snapshots.enabled";
+    createTable(
+        false,
+        Map.of(
+            enabled, "true", "snapshot.num-retained.min", "1", "snapshot.num-retained.max", "2"));
+    append(1, 4);
+    CountDownLatch oldTableRead = new CountDownLatch(1);
+    CountDownLatch oldReadFinished = new CountDownLatch(1);
+    Thread expiration = Thread.currentThread();
+    Catalog source = Mockito.mock(Catalog.class);
+    Mockito.when(source.getTable(id))
+        .thenAnswer(
+            call -> {
+              FileStoreTable loaded = table();
+              if (Thread.currentThread() != expiration) {
+                oldTableRead.countDown();
+                // Hold the old value until refresh waits for this reader, either before
+                // invalidation (safe) or inside invalidateTable below (stale cache refill).
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (LockSupport.getBlocker(expiration) == null
+                    || Stream.of(expiration.getStackTrace())
+                        .noneMatch(
+                            frame ->
+                                frame.getClassName().equals(PaimonCatalog.class.getName())
+                                    && frame.getMethodName().equals("reloadTable"))) {
+                  Assertions.assertTrue(System.nanoTime() < deadline, "Refresh did not wait");
+                  LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+                }
+              }
+              return loaded;
+            });
+    try (Catalog shared =
+        new CachingCatalog(source, new Options()) {
+          @Override
+          public void invalidateTable(Identifier identifier) {
+            super.invalidateTable(identifier);
+            Assertions.assertTrue(
+                Uninterruptibles.awaitUninterruptibly(oldReadFinished, 10, TimeUnit.SECONDS));
+          }
+        }) {
+      catalog = new PaimonCatalog(shared, "catalog");
+      ExecutorService executor = Executors.newSingleThreadExecutor();
+      try {
+        Future<?> oldRead =
+            executor.submit(
+                () -> {
+                  try {
+                    if (checkExists) {
+                      Assertions.assertTrue(catalog.tableExists("db", name));
+                    } else {
+                      catalog.loadTable("db", name);
+                    }
+                  } finally {
+                    oldReadFinished.countDown();
+                  }
+                });
+        Assertions.assertTrue(oldTableRead.await(10, TimeUnit.SECONDS));
+        original.alterTable(id, SchemaChange.setOption(enabled, "false"), false);
+        PaimonSnapshotsExpiringProcess process =
+            new PaimonSnapshotsExpiringProcess(new Runtime(), engine);
+        process.run();
+        oldRead.get(10, TimeUnit.SECONDS);
+        Assertions.assertEquals(1L, table().snapshotManager().earliestSnapshotId());
+        Assertions.assertEquals("governance-disabled", process.getSummary().get("skip-reason"));
+      } finally {
+        executor.shutdownNow();
+        Assertions.assertTrue(executor.awaitTermination(15, TimeUnit.SECONDS));
+      }
+    }
   }
 
   @Test
@@ -294,27 +382,34 @@ class TestPaimonSnapshotExpiration {
   }
 
   @Test
-  void nativeResultSurvivesStateFailureAndRetryReplacesSummary() throws Exception {
+  void triggerStateFailurePreventsExpirationUntilNextCheck() throws Exception {
     createTable(false, Map.of("snapshot.num-retained.min", "1", "snapshot.num-retained.max", "1"));
     append(1, 3);
     Runtime runtime = new Runtime();
     runtime.failStateUpdate = true;
-    PaimonSnapshotsExpiringProcess process = new PaimonSnapshotsExpiringProcess(runtime, engine);
-    Assertions.assertThrows(RuntimeException.class, process::run);
-    Map<String, String> failed = process.getSummary();
-    Assertions.assertEquals("executed", failed.get("outcome"));
-    Assertions.assertEquals("2", failed.get("reported-expired-snapshots"));
-    Assertions.assertEquals("state-update", failed.get("error-stage"));
+    PaimonProcessFactory factory = factory();
+    Assertions.assertThrows(
+        IllegalStateException.class,
+        () -> factory.trigger(runtime, PaimonActions.EXPIRE_SNAPSHOTS));
+    Assertions.assertEquals(0L, runtime.getState(PaimonProcessFactory.LAST_TRIGGER_TIME));
+    Assertions.assertEquals(1L, table().snapshotManager().earliestSnapshotId());
+
+    runtime.failStateUpdate = false;
+    TableProcess process = factory.trigger(runtime, PaimonActions.EXPIRE_SNAPSHOTS).orElseThrow();
+    ((LocalProcess) process).run();
+    Map<String, String> completed = process.getSummary();
+    Assertions.assertEquals("executed", completed.get("outcome"));
+    Assertions.assertEquals("2", completed.get("reported-expired-snapshots"));
     Assertions.assertEquals(3L, table().snapshotManager().earliestSnapshotId());
     original.alterTable(
         id, SchemaChange.setOption("amoro.expire-snapshots.enabled", "false"), false);
-    process.run();
+    ((LocalProcess) process).run();
     Assertions.assertEquals("skipped", process.getSummary().get("outcome"));
     Assertions.assertFalse(process.getSummary().containsKey("reported-expired-snapshots"));
     Assertions.assertFalse(process.getSummary().containsKey("error-message"));
-    Assertions.assertEquals("executed", failed.get("outcome"));
+    Assertions.assertEquals("executed", completed.get("outcome"));
     Assertions.assertThrows(
-        UnsupportedOperationException.class, () -> failed.put("outcome", "bad"));
+        UnsupportedOperationException.class, () -> completed.put("outcome", "bad"));
   }
 
   @Test
@@ -328,6 +423,7 @@ class TestPaimonSnapshotExpiration {
     Assertions.assertThrows(
         IllegalStateException.class,
         () -> factory().trigger(runtime, PaimonActions.EXPIRE_SNAPSHOTS));
+    Assertions.assertEquals(0L, runtime.getState(PaimonProcessFactory.LAST_TRIGGER_TIME));
     PaimonSnapshotsExpiringProcess process = new PaimonSnapshotsExpiringProcess(runtime, engine);
     Assertions.assertThrows(RuntimeException.class, process::run);
     Assertions.assertEquals("load", process.getSummary().get("error-stage"));
@@ -400,7 +496,7 @@ class TestPaimonSnapshotExpiration {
     Assertions.assertEquals(expected ? "executed" : "skipped", process.getSummary().get("outcome"));
     if (!expected) {
       Assertions.assertEquals("governance-disabled", process.getSummary().get("skip-reason"));
-      Assertions.assertEquals(0L, runtime.getState(PaimonProcessFactory.LAST_SUCCESS_TIME));
+      Assertions.assertEquals(0L, runtime.getState(PaimonProcessFactory.LAST_TRIGGER_TIME));
       original.alterTable(id, SchemaChange.removeOption("amoro.expire-snapshots.enabled"), false);
       Assertions.assertTrue(factory().trigger(runtime, PaimonActions.EXPIRE_SNAPSHOTS).isPresent());
       process.run();
@@ -426,7 +522,20 @@ class TestPaimonSnapshotExpiration {
     factory.open(Map.of("expire-snapshots.enabled", "true"));
     Assertions.assertTrue(factory.supportedActions().isEmpty());
     factory.open(Map.of("expire-snapshots.enabled", "true", "expire-snapshots.interval", "1h"));
-    Assertions.assertTrue(factory.trigger(runtime, PaimonActions.EXPIRE_SNAPSHOTS).isPresent());
+    Assertions.assertTrue(factory.trigger(runtime, PaimonActions.EXPIRE_SNAPSHOTS).isEmpty());
+    Assertions.assertTrue(
+        factory.trigger(new Runtime(), PaimonActions.EXPIRE_SNAPSHOTS).isPresent());
+  }
+
+  @Test
+  void historyExpirationOnlyAppliesToPaimonSnapshots() {
+    PaimonProcessFactory factory = factory();
+    Action expire = PaimonActions.EXPIRE_SNAPSHOTS;
+    Assertions.assertTrue(factory.supportsProcessHistoryExpiration(TableFormat.PAIMON, expire));
+    Assertions.assertFalse(factory.supportsProcessHistoryExpiration(TableFormat.ICEBERG, expire));
+    Assertions.assertFalse(
+        factory.supportsProcessHistoryExpiration(
+            TableFormat.PAIMON, Action.register("test-paimon-unsupported")));
   }
 
   @Test
@@ -454,7 +563,7 @@ class TestPaimonSnapshotExpiration {
     Assertions.assertTrue(factory.supportedActions().isEmpty());
     factory.open(Map.of("expire-snapshots.interval", "1h"));
     Assertions.assertEquals(
-        java.time.Duration.ofHours(1),
+        Duration.ofHours(1),
         factory
             .triggerStrategy(TableFormat.PAIMON, PaimonActions.EXPIRE_SNAPSHOTS)
             .getTriggerInterval());
@@ -497,7 +606,7 @@ class TestPaimonSnapshotExpiration {
     runtime.loader = () -> catalog.loadTable("db", "tbl$snapshots");
     process.run();
     Assertions.assertEquals("skipped", process.getSummary().get("outcome"));
-    Assertions.assertEquals(0L, runtime.getState(PaimonProcessFactory.LAST_SUCCESS_TIME));
+    Assertions.assertEquals(0L, runtime.getState(PaimonProcessFactory.LAST_TRIGGER_TIME));
   }
 
   @ParameterizedTest
@@ -506,8 +615,7 @@ class TestPaimonSnapshotExpiration {
     createTable(false, Collections.emptyMap());
     engine.open(configured ? Map.of("pool.paimon-expire-snapshots.thread-count", "1") : Map.of());
     Runtime runtime = new Runtime();
-    java.util.concurrent.atomic.AtomicReference<String> thread =
-        new java.util.concurrent.atomic.AtomicReference<>();
+    AtomicReference<String> thread = new AtomicReference<>();
     runtime.loader =
         () -> {
           thread.set(Thread.currentThread().getName());
@@ -515,13 +623,11 @@ class TestPaimonSnapshotExpiration {
         };
     PaimonSnapshotsExpiringProcess process = new PaimonSnapshotsExpiringProcess(runtime, engine);
     String executionId = engine.submitTableProcess(process);
-    long deadline = System.nanoTime() + java.time.Duration.ofSeconds(10).toNanos();
-    while (engine.getStatus(executionId) == org.apache.amoro.process.ProcessStatus.RUNNING
-        && System.nanoTime() < deadline) {
+    long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+    while (engine.getStatus(executionId) == ProcessStatus.RUNNING && System.nanoTime() < deadline) {
       Thread.sleep(10);
     }
-    Assertions.assertEquals(
-        org.apache.amoro.process.ProcessStatus.SUCCESS, engine.getStatus(executionId));
+    Assertions.assertEquals(ProcessStatus.SUCCESS, engine.getStatus(executionId));
     Assertions.assertTrue(
         thread.get().startsWith(configured ? "local-paimon-expire-snapshots-" : "local-default-"));
   }
@@ -687,7 +793,7 @@ class TestPaimonSnapshotExpiration {
     Assertions.assertFalse(process.getSummary().containsKey("reported-expired-snapshots"));
     Assertions.assertFalse(process.getSummary().get("error-message").contains("hidden"));
     Mockito.verify(nativeTable, Mockito.never()).newExpireChangelog();
-    Assertions.assertEquals(0L, runtime.getState(PaimonProcessFactory.LAST_SUCCESS_TIME));
+    Assertions.assertEquals(0L, runtime.getState(PaimonProcessFactory.LAST_TRIGGER_TIME));
   }
 
   @Test
@@ -726,22 +832,30 @@ class TestPaimonSnapshotExpiration {
   }
 
   @Test
-  void factoryUsesControlledTimeAtSuccessIntervalBoundary() throws Exception {
+  void factoryUsesControlledTimeAtTriggerIntervalBoundary() throws Exception {
     createTable(false, Collections.emptyMap());
     Runtime runtime = new Runtime();
-    runtime.updateState(PaimonProcessFactory.LAST_SUCCESS_TIME, ignored -> 10_000L);
-    java.time.Clock clock = Mockito.mock(java.time.Clock.class);
+    Clock clock = Mockito.mock(Clock.class);
     PaimonProcessFactory factory = new PaimonProcessFactory(clock);
     factory.open(Map.of("expire-snapshots.interval", "1s"));
     factory.availableExecuteEngines(List.of(engine));
 
+    Mockito.when(clock.millis()).thenReturn(10_000L);
+    TableProcess first = factory.trigger(runtime, PaimonActions.EXPIRE_SNAPSHOTS).orElseThrow();
+    Assertions.assertEquals(10_000L, runtime.getState(PaimonProcessFactory.LAST_TRIGGER_TIME));
+    Mockito.when(clock.millis()).thenReturn(10_001L);
+    Assertions.assertTrue(factory.trigger(runtime, PaimonActions.EXPIRE_SNAPSHOTS).isEmpty());
+
+    // A late completion must not defer the next scheduled check by another interval.
     Mockito.when(clock.millis()).thenReturn(10_999L);
+    ((LocalProcess) first).run();
+    Assertions.assertEquals(10_000L, runtime.getState(PaimonProcessFactory.LAST_TRIGGER_TIME));
     Assertions.assertTrue(factory.trigger(runtime, PaimonActions.EXPIRE_SNAPSHOTS).isEmpty());
     Mockito.when(clock.millis()).thenReturn(11_000L);
     Assertions.assertTrue(factory.trigger(runtime, PaimonActions.EXPIRE_SNAPSHOTS).isPresent());
+    Assertions.assertEquals(11_000L, runtime.getState(PaimonProcessFactory.LAST_TRIGGER_TIME));
     Mockito.when(clock.millis()).thenReturn(11_001L);
-    Assertions.assertTrue(factory.trigger(runtime, PaimonActions.EXPIRE_SNAPSHOTS).isPresent());
-    Assertions.assertEquals(10_000L, runtime.getState(PaimonProcessFactory.LAST_SUCCESS_TIME));
+    Assertions.assertTrue(factory.trigger(runtime, PaimonActions.EXPIRE_SNAPSHOTS).isEmpty());
   }
 
   private PaimonProcessFactory factory() {
@@ -801,7 +915,7 @@ class TestPaimonSnapshotExpiration {
 
   class Runtime implements TableRuntime {
     private final Map<StateKey<?>, Object> states = new HashMap<>();
-    java.util.function.Supplier<AmoroTable<?>> loader = () -> catalog.loadTable("db", "tbl");
+    Supplier<AmoroTable<?>> loader = () -> catalog.loadTable("db", "tbl");
     boolean failStateUpdate;
 
     @Override

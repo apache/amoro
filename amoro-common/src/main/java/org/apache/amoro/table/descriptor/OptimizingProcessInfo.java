@@ -33,7 +33,6 @@ public class OptimizingProcessInfo {
   private long startTime;
   private String optimizingType;
   private ProcessStatus status;
-  private boolean amsCancellationSupported;
   private String failReason;
   private long duration;
   private int successTasks;
@@ -43,6 +42,7 @@ public class OptimizingProcessInfo {
   private FilesStatistics inputFiles;
   private FilesStatistics outputFiles;
   private Map<String, String> summary;
+  private boolean summaryOnly;
 
   public Long getTableId() {
     return tableId;
@@ -98,19 +98,6 @@ public class OptimizingProcessInfo {
 
   public void setOptimizingType(String optimizingType) {
     this.optimizingType = optimizingType;
-  }
-
-  /**
-   * Whether this record supports cancellation through AMS. Callers must also check permissions and
-   * the current process status.
-   */
-  @JsonInclude(JsonInclude.Include.NON_DEFAULT)
-  public boolean isAmsCancellationSupported() {
-    return amsCancellationSupported;
-  }
-
-  public void setAmsCancellationSupported(boolean amsCancellationSupported) {
-    this.amsCancellationSupported = amsCancellationSupported;
   }
 
   public ProcessStatus getStatus() {
@@ -191,5 +178,15 @@ public class OptimizingProcessInfo {
 
   public void setSummary(Map<String, String> summary) {
     this.summary = summary;
+  }
+
+  /** Whether the descriptor provides a process summary without individual task details. */
+  @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+  public boolean isSummaryOnly() {
+    return summaryOnly;
+  }
+
+  public void setSummaryOnly(boolean summaryOnly) {
+    this.summaryOnly = summaryOnly;
   }
 }
