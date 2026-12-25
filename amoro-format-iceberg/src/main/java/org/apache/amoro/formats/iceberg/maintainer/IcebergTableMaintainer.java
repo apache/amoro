@@ -74,6 +74,7 @@ import org.apache.iceberg.io.SupportsPrefixOperations;
 import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.ContentFileUtil;
 import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.iceberg.util.LocationUtil;
 import org.apache.iceberg.util.SerializableFunction;
@@ -785,18 +786,25 @@ public class IcebergTableMaintainer implements TableMaintainer {
                       expirationConfig.getDateTimePattern(), Locale.getDefault()),
                   expirationConfig.getNumberDateFormat(),
                   expireValue);
+          String referencedDataFile =
+              contentFile instanceof DeleteFile
+                  ? ContentFileUtil.referencedDataFileLocation((DeleteFile) contentFile)
+                  : null;
           // copyWithoutStats() returns ContentFile<?> but with a captured wildcard type
           // that needs explicit casting for type inference
           @SuppressWarnings("rawtypes")
           ContentFile<?> fileWithoutStats =
               (ContentFile<?>) ((ContentFile) contentFile.copyWithoutStats());
-          return new FileEntry(fileWithoutStats, literal);
+          return new FileEntry(fileWithoutStats, literal, referencedDataFile);
         });
   }
 
   public ExpireFiles expiredFileScan(
       DataExpirationConfig expirationConfig, Expression dataFilter, long expireTimestamp) {
     Map<StructLike, DataFileFreshness> partitionFreshness = Maps.newConcurrentMap();
+    Set<String> expiredDataFiles = Sets.newHashSet();
+    boolean fileLevel =
+        expirationConfig.getExpirationLevel() == DataExpirationConfig.ExpireLevel.FILE;
     ExpireFiles expiredFiles = new ExpireFiles();
     try (CloseableIterable<FileEntry> entries =
         fileScan(table, dataFilter, expirationConfig, expireTimestamp)) {
@@ -805,11 +813,14 @@ public class IcebergTableMaintainer implements TableMaintainer {
           e -> {
             if (mayExpired(e, partitionFreshness, expireTimestamp)) {
               fileEntries.add(e);
+              if (fileLevel && e.getFile().content().equals(FileContent.DATA)) {
+                expiredDataFiles.add(e.getFile().location());
+              }
             }
           });
       fileEntries
           .parallelStream()
-          .filter(e -> willNotRetain(e, expirationConfig, partitionFreshness))
+          .filter(e -> willNotRetain(e, expirationConfig, partitionFreshness, expiredDataFiles))
           .forEach(expiredFiles::addFile);
     } catch (IOException e) {
       throw new RuntimeException(e);
@@ -1103,10 +1114,20 @@ public class IcebergTableMaintainer implements TableMaintainer {
     return expired;
   }
 
+  /**
+   * Determine whether a candidate file entry should be expired instead of retained.
+   *
+   * @param fileEntry candidate file entry
+   * @param expirationConfig data expiration configuration
+   * @param partitionFreshness partition-level data file freshness map
+   * @param expiredDataFiles locations of data files selected for expiration
+   * @return true if the file should be expired
+   */
   public static boolean willNotRetain(
       FileEntry fileEntry,
       DataExpirationConfig expirationConfig,
-      Map<StructLike, DataFileFreshness> partitionFreshness) {
+      Map<StructLike, DataFileFreshness> partitionFreshness,
+      Set<String> expiredDataFiles) {
     ContentFile<?> contentFile = fileEntry.getFile();
 
     switch (expirationConfig.getExpirationLevel()) {
@@ -1117,8 +1138,16 @@ public class IcebergTableMaintainer implements TableMaintainer {
             && partitionFreshness.get(contentFile.partition()).expiredDataFileCount
                 == partitionFreshness.get(contentFile.partition()).totalDataFileCount;
       case FILE:
-        // a delete file may still apply to a retained data file, so only expire data files here
-        return contentFile.content().equals(FileContent.DATA);
+        if (contentFile.content().equals(FileContent.DATA)) {
+          return true;
+        }
+        if (contentFile.content().equals(FileContent.POSITION_DELETES)) {
+          String referencedDataFile = fileEntry.getReferencedDataFile();
+          return referencedDataFile != null
+              && expiredDataFiles != null
+              && expiredDataFiles.contains(referencedDataFile);
+        }
+        return false;
       default:
         return false;
     }
@@ -1211,10 +1240,19 @@ public class IcebergTableMaintainer implements TableMaintainer {
   public static class FileEntry {
     private final ContentFile<?> file;
     private final Literal<Long> tsBound;
+    private final String referencedDataFile;
 
-    public FileEntry(ContentFile<?> file, Literal<Long> tsBound) {
+    /**
+     * Create a file entry with optional referenced data file location for position delete files.
+     *
+     * @param file content file without column stats
+     * @param tsBound expiration timestamp upper bound
+     * @param referencedDataFile single referenced data file location, or null if not applicable
+     */
+    public FileEntry(ContentFile<?> file, Literal<Long> tsBound, String referencedDataFile) {
       this.file = file;
       this.tsBound = tsBound;
+      this.referencedDataFile = referencedDataFile;
     }
 
     public ContentFile<?> getFile() {
@@ -1223,6 +1261,15 @@ public class IcebergTableMaintainer implements TableMaintainer {
 
     public Literal<Long> getTsBound() {
       return tsBound;
+    }
+
+    /**
+     * Get the single data file location referenced by this delete file, if determinable.
+     *
+     * @return referenced data file location, or null
+     */
+    public String getReferencedDataFile() {
+      return referencedDataFile;
     }
   }
 }
