@@ -18,6 +18,7 @@
 
 package org.apache.amoro.server.persistence.mapper;
 
+import org.apache.amoro.Action;
 import org.apache.amoro.process.ProcessStatus;
 import org.apache.amoro.server.persistence.converter.Long2TsConverter;
 import org.apache.amoro.server.persistence.converter.Map2StringConverter;
@@ -48,6 +49,24 @@ public interface TableProcessMapper {
           + "AND status NOT IN ('SUBMITTED', 'RUNNING', 'PENDING', 'CANCELING')")
   void deleteExpiredProcesses(
       @Param("tableId") long tableId, @Param("minProcessId") long minProcessId);
+
+  // Match DefaultTableProcessStore.isTerminal, including the gap between failure and retry.
+  @Delete(
+      "<script>"
+          + "DELETE FROM table_process "
+          + "WHERE table_id = #{tableId} "
+          + "AND process_id &lt;= #{minProcessId} "
+          + "AND process_type IN "
+          + "<foreach collection='actions' item='action' "
+          + "open='(' separator=',' close=')'>#{action.name}</foreach> "
+          + "AND (status IN ('SUCCESS', 'CANCELED', 'CLOSED', 'KILLED') "
+          + "OR (status = 'FAILED' AND retry_number >= #{maxRetries}))"
+          + "</script>")
+  void deleteExpiredTerminalProcesses(
+      @Param("tableId") long tableId,
+      @Param("actions") Collection<Action> actions,
+      @Param("minProcessId") long minProcessId,
+      @Param("maxRetries") int maxRetries);
 
   @Insert(
       "INSERT INTO table_process "

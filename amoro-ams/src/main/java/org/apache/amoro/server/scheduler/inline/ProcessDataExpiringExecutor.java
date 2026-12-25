@@ -18,10 +18,14 @@
 
 package org.apache.amoro.server.scheduler.inline;
 
+import org.apache.amoro.Action;
+import org.apache.amoro.ServerTableIdentifier;
+import org.apache.amoro.TableFormat;
 import org.apache.amoro.TableRuntime;
 import org.apache.amoro.server.persistence.PersistentBase;
 import org.apache.amoro.server.persistence.mapper.OptimizingProcessMapper;
 import org.apache.amoro.server.persistence.mapper.TableProcessMapper;
+import org.apache.amoro.server.process.ActionCoordinatorScheduler;
 import org.apache.amoro.server.scheduler.PeriodicTableScheduler;
 import org.apache.amoro.server.table.TableService;
 import org.apache.amoro.server.utils.SnowflakeIdGenerator;
@@ -29,6 +33,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
+import java.util.Map;
+import java.util.Set;
 
 public class ProcessDataExpiringExecutor extends PeriodicTableScheduler {
   private static final Logger LOG = LoggerFactory.getLogger(ProcessDataExpiringExecutor.class);
@@ -37,16 +43,36 @@ public class ProcessDataExpiringExecutor extends PeriodicTableScheduler {
   private final long optimizingKeepTimeMs;
   private final long processKeepTimeMs;
   private final long expireIntervalMs;
+  private final Map<TableFormat, Set<Action>> historyExpirationActions;
 
   public ProcessDataExpiringExecutor(
       TableService tableService,
       Duration optimizingKeepTime,
       Duration expireInterval,
       Duration processKeepTime) {
+    this(tableService, optimizingKeepTime, expireInterval, processKeepTime, Map.of());
+  }
+
+  public ProcessDataExpiringExecutor(
+      TableService tableService,
+      Duration optimizingKeepTime,
+      Duration expireInterval,
+      Duration processKeepTime,
+      Map<TableFormat, Set<Action>> historyExpirationActions) {
     super(tableService, 1);
     this.optimizingKeepTimeMs = optimizingKeepTime.toMillis();
     this.processKeepTimeMs = processKeepTime.toMillis();
     this.expireIntervalMs = expireInterval.toMillis();
+    this.historyExpirationActions = historyExpirationActions;
+  }
+
+  @Override
+  protected boolean formatSupported(TableFormat format) {
+    return super.formatSupported(format) || !historyActions(format).isEmpty();
+  }
+
+  private Set<Action> historyActions(TableFormat format) {
+    return historyExpirationActions.getOrDefault(format, Set.of());
   }
 
   @Override
@@ -67,7 +93,15 @@ public class ProcessDataExpiringExecutor extends PeriodicTableScheduler {
   @Override
   protected void execute(TableRuntime tableRuntime) {
     try {
-      persistency.doExpiring(tableRuntime);
+      ServerTableIdentifier table = tableRuntime.getTableIdentifier();
+      if (super.formatSupported(table.getFormat())) {
+        persistency.doExpiring(table.getId());
+      } else {
+        Set<Action> actions = historyActions(table.getFormat());
+        if (!actions.isEmpty()) {
+          persistency.expireProcessHistory(table.getId(), actions);
+        }
+      }
     } catch (Throwable throwable) {
       LOG.error(
           "Expiring table runtimes of {} failed.", tableRuntime.getTableIdentifier(), throwable);
@@ -75,8 +109,20 @@ public class ProcessDataExpiringExecutor extends PeriodicTableScheduler {
   }
 
   private class Persistency extends PersistentBase {
-    public void doExpiring(TableRuntime tableRuntime) {
-      long tableId = tableRuntime.getTableIdentifier().getId();
+    private void expireProcessHistory(long tableId, Set<Action> actions) {
+      long processMinId =
+          SnowflakeIdGenerator.getMinSnowflakeId(System.currentTimeMillis() - processKeepTimeMs);
+      doAs(
+          TableProcessMapper.class,
+          mapper ->
+              mapper.deleteExpiredTerminalProcesses(
+                  tableId,
+                  actions,
+                  processMinId,
+                  ActionCoordinatorScheduler.PROCESS_MAX_RETRY_NUMBER));
+    }
+
+    private void doExpiring(long tableId) {
       long now = System.currentTimeMillis();
 
       // 1. Expire optimizing runtime data (optimizingKeepTimeMs, e.g. 30d)

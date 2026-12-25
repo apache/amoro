@@ -37,6 +37,7 @@ import org.apache.amoro.mixed.CatalogLoader;
 import org.apache.amoro.process.ProcessStatus;
 import org.apache.amoro.properties.CatalogMetaProperties;
 import org.apache.amoro.properties.HiveTableProperties;
+import org.apache.amoro.server.AmoroServiceConstants;
 import org.apache.amoro.server.catalog.CatalogManager;
 import org.apache.amoro.server.catalog.ServerCatalog;
 import org.apache.amoro.server.dashboard.ServerTableDescriptor;
@@ -161,7 +162,9 @@ public class TableController {
           tableManager.getTableRuntimeMata(serverTableIdentifier.get());
       if (tableRuntimeMeta != null) {
         OptimizingStatus status = OptimizingStatus.ofCode(tableRuntimeMeta.getStatusCode());
-        if (status != null) {
+        if (status != null
+            && AmoroServiceConstants.SELF_OPTIMIZING_FORMATS.contains(
+                serverTableIdentifier.get().getFormat())) {
           tableSummary.setOptimizingStatus(status.name());
         }
         org.apache.amoro.table.TableSummary summary = tableRuntimeMeta.getTableSummary();
