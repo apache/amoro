@@ -21,6 +21,7 @@ package org.apache.amoro.spark.mixed;
 import org.apache.amoro.shade.guava32.com.google.common.collect.ImmutableSet;
 import org.apache.amoro.spark.SessionCatalogBase;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.sql.connector.catalog.FunctionCatalog;
 import org.apache.spark.sql.connector.catalog.Identifier;
 import org.apache.spark.sql.connector.catalog.SupportsNamespaces;
@@ -73,5 +74,23 @@ public abstract class MixedSessionCatalogBase<
   @Override
   protected boolean isManagedProvider(String provider) {
     return StringUtils.isNotBlank(provider) && SUPPORTED_PROVIDERS.contains(provider);
+  }
+
+  @Override
+  public Table loadTable(Identifier ident, String version) throws NoSuchTableException {
+    if (ident.namespace().length == 2
+        && MixedTableStoreType.from(ident.name()) == MixedTableStoreType.BASE) {
+      return getTargetCatalog().loadTable(ident, version);
+    }
+    return super.loadTable(ident, version);
+  }
+
+  @Override
+  public Table loadTable(Identifier ident, long timestamp) throws NoSuchTableException {
+    if (ident.namespace().length == 2
+        && MixedTableStoreType.from(ident.name()) == MixedTableStoreType.BASE) {
+      return getTargetCatalog().loadTable(ident, timestamp);
+    }
+    return super.loadTable(ident, timestamp);
   }
 }

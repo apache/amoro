@@ -21,7 +21,8 @@ package org.apache.amoro.spark.mixed;
 import java.util.Locale;
 
 public enum MixedTableStoreType {
-  CHANGE;
+  CHANGE,
+  BASE;
 
   public static MixedTableStoreType from(String name) {
     try {
