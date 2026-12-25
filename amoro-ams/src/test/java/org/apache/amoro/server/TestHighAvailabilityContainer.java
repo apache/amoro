@@ -85,28 +85,6 @@ public class TestHighAvailabilityContainer {
     haContainer = new ZkHighAvailabilityContainer(serviceConfig);
   }
 
-  @Test
-  public void testGetTableServiceServerInfo() throws Exception {
-    serviceConfig.setBoolean(AmoroManagementConf.HA_USE_MASTER_SLAVE_MODE, true);
-    mockLeaderLatch = createMockLeaderLatch(true);
-    haContainer = createContainerWithMockZk();
-
-    AmsServerInfo tableServiceInfo = haContainer.getTableServiceServerInfo();
-    Assert.assertEquals("127.0.0.1", tableServiceInfo.getHost());
-    Assert.assertEquals(Integer.valueOf(1260), tableServiceInfo.getThriftBindPort());
-  }
-
-  @Test
-  public void testGetOptimizingServiceServerInfo() throws Exception {
-    serviceConfig.setBoolean(AmoroManagementConf.HA_USE_MASTER_SLAVE_MODE, true);
-    mockLeaderLatch = createMockLeaderLatch(true);
-    haContainer = createContainerWithMockZk();
-
-    AmsServerInfo optimizingServiceInfo = haContainer.getOptimizingServiceServerInfo();
-    Assert.assertEquals("127.0.0.1", optimizingServiceInfo.getHost());
-    Assert.assertEquals(Integer.valueOf(1261), optimizingServiceInfo.getThriftBindPort());
-  }
-
   /** Create HighAvailabilityContainer with mocked ZK components using reflection. */
   private HighAvailabilityContainer createContainerWithMockZk() throws Exception {
     // Build with HA disabled to avoid real ZK connection, then inject mocks via reflection

@@ -31,6 +31,11 @@ public interface TableService extends TableRuntimeHandler {
 
   void dispose();
 
+  void startLeaderTasks();
+
+  /** {@link #startLeaderTasks()} may be called again afterwards. */
+  void stopLeaderTasks();
+
   void onTableCreated(InternalCatalog catalog, ServerTableIdentifier identifier);
 
   void onTableDropped(InternalCatalog catalog, ServerTableIdentifier identifier);

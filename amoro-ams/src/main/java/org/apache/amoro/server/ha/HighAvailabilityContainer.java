@@ -18,8 +18,6 @@
 
 package org.apache.amoro.server.ha;
 
-import org.apache.amoro.client.AmsServerInfo;
-
 /**
  * Common interface for high availability (HA) containers.
  *
@@ -53,18 +51,4 @@ public interface HighAvailabilityContainer {
    * @return true if the current AMS node is the primary node, false otherwise
    */
   boolean hasLeadership();
-
-  /**
-   * Get current AMS node's table service server info (host + table-service Thrift port).
-   *
-   * @return {@link AmsServerInfo}
-   */
-  AmsServerInfo getTableServiceServerInfo();
-
-  /**
-   * Get current AMS node's optimizing service server info (host + optimizing Thrift port).
-   *
-   * @return {@link AmsServerInfo}
-   */
-  AmsServerInfo getOptimizingServiceServerInfo();
 }

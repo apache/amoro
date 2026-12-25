@@ -138,16 +138,6 @@ public class DataBaseHighAvailabilityContainer extends PersistentBase
     return isLeader.get();
   }
 
-  @Override
-  public AmsServerInfo getTableServiceServerInfo() {
-    return tableServiceServerInfo;
-  }
-
-  @Override
-  public AmsServerInfo getOptimizingServiceServerInfo() {
-    return optimizingServiceServerInfo;
-  }
-
   /** Closes the heartbeat executor safely. */
   @Override
   public void close() {

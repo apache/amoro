@@ -250,6 +250,8 @@ class TestCatalogDiscoveryReliability extends PersistentBase {
     DefaultTableService service = new DefaultTableService(configuration, manager, factory);
     try {
       service.initialize();
+      // Periodic discovery is a leader-exclusive task started explicitly by the service container.
+      service.startLeaderTasks();
       assertTrue(
           recovered.await(5, TimeUnit.SECONDS), "periodic discovery must resume after failure");
     } finally {
@@ -283,6 +285,7 @@ class TestCatalogDiscoveryReliability extends PersistentBase {
         new DefaultTableService(configuration, manager, mock(TableRuntimeFactory.class));
     try {
       service.initialize();
+      service.startLeaderTasks();
       assertEquals(2, firstCleanupAttempt.get(5, TimeUnit.SECONDS).intValue());
     } finally {
       service.dispose();
@@ -338,6 +341,7 @@ class TestCatalogDiscoveryReliability extends PersistentBase {
     try {
       service.initialize();
       service.setRuntime(runtime);
+      service.startLeaderTasks();
       runtimeInstalled.complete(null);
       // The third scan guarantees the preceding two rounds reached post-scan cleanup.
       assertTrue(healthyScans.await(5, TimeUnit.SECONDS), "healthy catalog must keep scanning");
