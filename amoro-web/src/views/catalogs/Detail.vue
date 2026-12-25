@@ -94,9 +94,9 @@ const uploadUrl = computed(() => {
 })
 const uploadHeaders = computed(() => {
   return {
-    'X-Request-Source': 'Web'
-  };
-});
+    'X-Request-Source': 'Web',
+  }
+})
 const isNewCatalog = computed(() => {
   const catalog = (route.query?.catalogname || '').toString()
   return decodeURIComponent(catalog) === 'new catalog'
@@ -238,7 +238,7 @@ async function getOptimizerGroupList() {
   }
 }
 async function getCatalogTypeOps() {
-  const res = await getCatalogsTypes();
+  const res = await getCatalogsTypes()
   catalogTypeOps.length = 0
   ;(res || []).forEach((ele: any) => {
     catalogTypeOps.push({
@@ -366,8 +366,6 @@ async function getConfigInfo() {
   }
 }
 
-
-
 async function changeProperties() {
   const properties = await propertiesRef.value.getPropertiesWithoputValidation()
   const catalogKeys = [
@@ -394,7 +392,6 @@ async function changeProperties() {
   }
   formState.properties = properties
 }
-
 
 const authTypeOptions = computed(() => {
   const type = formState.storageConfig['storage.type']
@@ -504,7 +501,6 @@ async function changeMetastore() {
   }
   await changeProperties()
 }
-
 
 function handleEdit() {
   emit('updateEdit', true)
@@ -677,15 +673,15 @@ onMounted(() => {
             :label="$t('metastore')"
             :name="['catalog', 'type']" :rules="[{ required: isEdit && isNewCatalog }]"
           >
-             <a-select
-               v-if="isEdit && isNewCatalog" v-model:value="formState.catalog.type" :options="catalogTypeOps"
-               :placeholder="placeholder.selectPh" @change="changeMetastore"
-             />
-             <span v-else>{{ metastoreType }}</span>
-           </a-form-item>
-           <a-form-item
+            <a-select
+              v-if="isEdit && isNewCatalog" v-model:value="formState.catalog.type" :options="catalogTypeOps"
+              :placeholder="placeholder.selectPh" @change="changeMetastore"
+            />
+            <span v-else>{{ metastoreType }}</span>
+          </a-form-item>
+          <a-form-item
             :label="$t('tableFormat')" :name="['tableFormatList']"
-           >
+          >
             <a-checkbox-group
               v-if="isEdit"
               v-model:value="formState.tableFormatList"
@@ -701,7 +697,7 @@ onMounted(() => {
             <span v-else class="config-value">
               {{ formState.tableFormatList.map((item) => tableFormatText[item] || item).join(', ') }}
             </span>
-           </a-form-item>
+          </a-form-item>
           <a-form-item
             :label="$t('optimizerGroup')" :name="['catalog', 'optimizerGroup']"
             :rules="[{ required: isEdit }]"

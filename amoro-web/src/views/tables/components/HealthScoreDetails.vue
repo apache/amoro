@@ -17,7 +17,7 @@ limitations under the License.
 / -->
 
 <script lang="ts">
-import { defineComponent, computed, ref } from 'vue'
+import { computed, defineComponent, ref } from 'vue'
 import { Modal, Progress } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
 import type { IBaseDetailInfo } from '@/types/common.type'
@@ -34,13 +34,13 @@ export default defineComponent({
   name: 'UHealthScore',
   components: {
     AModal: Modal,
-    Progress
+    AProgress: Progress,
   },
   props: {
     baseInfo: {
       type: Object as () => IBaseDetailInfo,
-      required: true
-    }
+      required: true,
+    },
   },
   setup(props) {
     const { t } = useI18n()
@@ -56,13 +56,15 @@ export default defineComponent({
 
     // Calculate progress percentage
     const getPercent = (score: number | null, max: number) => {
-      if (score == null || score <= 0) return 0
+      if (score == null || score <= 0)
+        return 0
       return Math.min((score / max) * 100, 100)
     }
 
     // Format score for display
     const formatScore = (score: number | null) => {
-      if (score == null || score <= 0) return 0
+      if (score == null || score <= 0)
+        return 0
       return score
     }
 
@@ -74,22 +76,22 @@ export default defineComponent({
           label: t('smallFileScore'),
           score: props.baseInfo.smallFileScore,
           max: 40,
-          description: t('smallFileScoreDescription')
+          description: t('smallFileScoreDescription'),
         },
         {
           name: 'equalityDeleteScore',
           label: t('equalityDeleteScore'),
           score: props.baseInfo.equalityDeleteScore,
           max: 40,
-          description: t('equalityDeleteScoreDescription')
+          description: t('equalityDeleteScoreDescription'),
         },
         {
           name: 'positionalDeleteScore',
           label: t('positionalDeleteScore'),
           score: props.baseInfo.positionalDeleteScore,
           max: 20,
-          description: t('positionalDeleteScoreDescription')
-        }
+          description: t('positionalDeleteScoreDescription'),
+        },
       ]
 
       // Sort by difference between max score and actual score (largest difference first)
@@ -123,21 +125,21 @@ export default defineComponent({
       sortedModules,
       getPercent,
       formatScore,
-      t
+      t,
     }
-  }
+  },
 })
 </script>
 
 <template>
   <span
-    :class="{'text-color': true, 'clickable-score': shouldShowDetails}"
+    class="text-color" :class="{ 'clickable-score': shouldShowDetails }"
     @click="showHealthScoreDetail"
   >
     {{ displayScore }}
   </span>
 
-  <a-modal
+  <AModal
     v-model:visible="modalVisible"
     :footer="null"
     class="health-score-modal"
@@ -147,30 +149,40 @@ export default defineComponent({
     @cancel="handleModalCancel"
   >
     <div class="health-score-modal-content">
-      <h2 class="health-score-title">{{ t('healthScoreDetails') }}</h2>
+      <h2 class="health-score-title">
+        {{ t('healthScoreDetails') }}
+      </h2>
 
       <div class="health-score-section">
         <div class="health-score-row">
-          <div class="module-info">{{ t('healthScore') }}</div>
-          <div class="module-score">{{ `${formatScore(baseInfo.healthScore)}/100` }}</div>
+          <div class="module-info">
+            {{ t('healthScore') }}
+          </div>
+          <div class="module-score">
+            {{ `${formatScore(baseInfo.healthScore)}/100` }}
+          </div>
         </div>
         <div class="progress-bar-wrapper">
-          <Progress
-            :percent="baseInfo.healthScore != null ?
-              Math.min(Math.max(baseInfo.healthScore, 0), 100) : 0"
+          <AProgress
+            :percent="baseInfo.healthScore != null
+              ? Math.min(Math.max(baseInfo.healthScore, 0), 100) : 0"
             :show-info="false"
             stroke-color="#7CB305"
             :stroke-width="8"
           />
         </div>
-        <div class="score-description">{{ t('healthScoreDescription') }}</div>
+        <div class="score-description">
+          {{ t('healthScoreDescription') }}
+        </div>
         <!-- Formula (internationalized) -->
         <div class="formula-row">
           {{ `${t('healthScore')} = ${t('smallFileScore')} + ${t('equalityDeleteScore')} + ${t('positionalDeleteScore')}` }}
         </div>
       </div>
 
-      <h3 class="submodule-title">{{ t('subModule') }}</h3>
+      <h3 class="submodule-title">
+        {{ t('subModule') }}
+      </h3>
 
       <div class="submodule-section">
         <div
@@ -179,22 +191,28 @@ export default defineComponent({
           class="submodule-item"
         >
           <div class="submodule-row">
-            <div class="module-info">{{ module.label }}</div>
-            <div class="module-score">{{ `${formatScore(module.score)}/${module.max}` }}</div>
+            <div class="module-info">
+              {{ module.label }}
+            </div>
+            <div class="module-score">
+              {{ `${formatScore(module.score)}/${module.max}` }}
+            </div>
           </div>
           <div class="progress-bar-wrapper">
-            <Progress
+            <AProgress
               :percent="getPercent(module.score, module.max)"
               :show-info="false"
               stroke-color="#1890ff"
               :stroke-width="8"
             />
           </div>
-          <div class="score-description">{{ module.description }}</div>
+          <div class="score-description">
+            {{ module.description }}
+          </div>
         </div>
       </div>
     </div>
-  </a-modal>
+  </AModal>
 </template>
 
 <style lang="less">
