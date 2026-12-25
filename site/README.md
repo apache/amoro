@@ -82,7 +82,7 @@ All issues related to the doc website should be submitted to the [Amoro reposito
 
 ## Running Locally
 
-With Hugo Extended installed, run the following commands from the repository root.
+With Hugo Extended 0.158 or later installed, run the following commands from the repository root.
 To preview the main site, run:
 ```shell
 (cd site/amoro-site && hugo serve)

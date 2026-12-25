@@ -1,7 +1,7 @@
 baseURL = ""
 canonifyURLs = "true"
 relativeURLs = "true"
-languageCode = "en-us"
+locale = "en-US"
 title = "Amoro"
 theme= "amoro-theme"
 
