@@ -137,6 +137,15 @@ public class TableProperties {
       "self-optimizing.min-plan-interval";
   public static final long SELF_OPTIMIZING_MIN_PLAN_INTERVAL_DEFAULT = 60000;
 
+  /**
+   * Commit a rewrite without validating the table's history from the planned snapshot, when neither
+   * the table nor the rewrite has delete files. For catalogs that keep only the current snapshot.
+   */
+  public static final String SELF_OPTIMIZING_COMMIT_SKIP_HISTORY_VALIDATION =
+      "self-optimizing.commit.skip-history-validation";
+
+  public static final boolean SELF_OPTIMIZING_COMMIT_SKIP_HISTORY_VALIDATION_DEFAULT = false;
+
   /** metadata-based evaluation related properties */
   public static final String SELF_OPTIMIZING_EVALUATION_FALLBACK_INTERVAL =
       "self-optimizing.evaluation.fallback-interval"; // fallback evaluation interval in
