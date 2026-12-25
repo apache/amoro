@@ -1,5 +1,5 @@
 baseURL = ""
-languageCode = "en-us"
+locale = "en-US"
 title = "Apache Amoro™"
 theme = "amoro-theme"
 sectionPagesMenu = "main"
