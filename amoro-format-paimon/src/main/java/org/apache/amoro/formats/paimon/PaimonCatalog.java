@@ -24,11 +24,16 @@ import org.apache.amoro.DatabaseNotEmptyException;
 import org.apache.amoro.FormatCatalog;
 import org.apache.amoro.NoSuchDatabaseException;
 import org.apache.amoro.NoSuchTableException;
+import org.apache.amoro.shade.guava32.com.google.common.util.concurrent.Striped;
 import org.apache.amoro.table.TableIdentifier;
+import org.apache.amoro.table.TableMetaStore;
 import org.apache.paimon.catalog.Catalog;
 import org.apache.paimon.catalog.Identifier;
+import org.apache.paimon.table.Table;
 
 import java.util.List;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReadWriteLock;
 
 public class PaimonCatalog implements FormatCatalog {
 
@@ -36,7 +41,16 @@ public class PaimonCatalog implements FormatCatalog {
 
   private final String name;
 
+  private final TableMetaStore metaStore;
+
+  private final Striped<ReadWriteLock> tableLocks = Striped.readWriteLock(128);
+
   public PaimonCatalog(Catalog catalog, String name) {
+    this(catalog, name, TableMetaStore.EMPTY);
+  }
+
+  public PaimonCatalog(Catalog catalog, String name, TableMetaStore metaStore) {
+    this.metaStore = metaStore;
     this.catalog = catalog;
     this.name = name;
   }
@@ -59,7 +73,7 @@ public class PaimonCatalog implements FormatCatalog {
   @Override
   public boolean tableExists(String database, String table) {
     try {
-      catalog.getTable(Identifier.create(database, table));
+      getTable(Identifier.create(database, table));
       return true;
     } catch (Catalog.TableNotExistException e) {
       return false;
@@ -88,13 +102,47 @@ public class PaimonCatalog implements FormatCatalog {
 
   @Override
   public AmoroTable<?> loadTable(String database, String table) {
+    Identifier id = Identifier.create(database, table);
     try {
       return new PaimonTable(
           TableIdentifier.of(name, database, table),
-          catalog.getTable(Identifier.create(database, table)));
+          getTable(id),
+          metaStore,
+          () -> reloadTable(id));
     } catch (Catalog.TableNotExistException e) {
       throw new NoSuchTableException(e);
     }
+  }
+
+  private Table getTable(Identifier id) throws Catalog.TableNotExistException {
+    Lock read = tableLocks.get(cacheKey(id)).readLock();
+    read.lock();
+    try {
+      return catalog.getTable(id);
+    } finally {
+      read.unlock();
+    }
+  }
+
+  private PaimonTable reloadTable(Identifier id) {
+    // Wait for cache misses that may still publish a stale table before invalidating the entry.
+    Identifier key = cacheKey(id);
+    Lock write = tableLocks.get(key).writeLock();
+    write.lock();
+    try {
+      catalog.invalidateTable(key);
+    } finally {
+      write.unlock();
+    }
+    // New readers can only cache a fresh value. Call the overridable loader outside the write lock.
+    return (PaimonTable) loadTable(id.getDatabaseName(), id.getObjectName());
+  }
+
+  // Paimon caches the underlying table when loading a system table such as tbl$snapshots.
+  private static Identifier cacheKey(Identifier id) {
+    return id.isSystemTable()
+        ? new Identifier(id.getDatabaseName(), id.getTableName(), id.getBranchName())
+        : id;
   }
 
   @Override

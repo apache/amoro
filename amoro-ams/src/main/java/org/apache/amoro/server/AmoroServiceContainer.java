@@ -281,7 +281,8 @@ public class AmoroServiceContainer {
             haContainer);
 
     LOG.info("Setting up AMS table executors...");
-    InlineTableExecutors.getInstance().setup(tableService, serviceConfig);
+    InlineTableExecutors.getInstance()
+        .setup(tableService, serviceConfig, defaultRuntimeFactory.historyExpirationActions());
     addHandlerChain(optimizingService.getTableRuntimeHandler());
     addHandlerChain(processService.getTableHandlerChain());
     addHandlerChain(InlineTableExecutors.getInstance().getOptimizingCommitExecutor());
