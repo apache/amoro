@@ -19,13 +19,38 @@
 package org.apache.amoro.utils;
 
 import org.apache.iceberg.util.ThreadPools;
+import org.junit.After;
 import org.junit.Assert;
+import org.junit.Before;
 import org.junit.Test;
 
+import java.lang.reflect.Field;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 
 public class TestIcebergThreadPools {
+
+  /**
+   * The pools are process-wide and can be initialized only once, and this test checks the state
+   * before and after the first initialization. Start and end with no pools, so the test does not
+   * depend on running first in its JVM.
+   */
+  @Before
+  @After
+  public void resetPools() throws Exception {
+    Map<String, ExecutorService> pools = staticMap("POOLS");
+    pools.values().forEach(ExecutorService::shutdownNow);
+    pools.clear();
+    staticMap("POOL_SIZES").clear();
+  }
+
+  @SuppressWarnings("unchecked")
+  private static <V> Map<String, V> staticMap(String name) throws Exception {
+    Field field = IcebergThreadPools.class.getDeclaredField(name);
+    field.setAccessible(true);
+    return (Map<String, V>) field.get(null);
+  }
 
   @Test
   public void testDefaultPoolsAndInitialization() throws Exception {
