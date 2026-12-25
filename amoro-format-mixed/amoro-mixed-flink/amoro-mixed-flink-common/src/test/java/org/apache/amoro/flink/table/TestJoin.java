@@ -35,7 +35,8 @@ import org.apache.flink.runtime.testutils.CommonTestUtils;
 import org.apache.flink.shaded.guava31.com.google.common.collect.Lists;
 import org.apache.flink.table.api.DataTypes;
 import org.apache.flink.table.api.TableResult;
-import org.apache.flink.table.api.TableSchema;
+import org.apache.flink.table.catalog.Column;
+import org.apache.flink.table.catalog.ResolvedSchema;
 import org.apache.flink.table.data.GenericRowData;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.data.StringData;
@@ -190,13 +191,12 @@ public class TestJoin extends FlinkTestBase {
             table, toWithClause(tableProperties));
     sql(sql);
 
-    TableSchema flinkSchema =
-        TableSchema.builder()
-            .field("info", DataTypes.INT())
-            .field("id", DataTypes.BIGINT())
-            .field("name", DataTypes.STRING())
-            .build();
-    RowType rowType = (RowType) flinkSchema.toRowDataType().getLogicalType();
+    ResolvedSchema flinkSchema =
+        ResolvedSchema.of(
+            Column.physical("info", DataTypes.INT()),
+            Column.physical("id", DataTypes.BIGINT()),
+            Column.physical("name", DataTypes.STRING()));
+    RowType rowType = (RowType) flinkSchema.toSourceRowDataType().getLogicalType();
     KeyedTable keyedTable =
         (KeyedTable)
             MixedFormatUtils.loadMixedTable(MixedFormatTableLoader.of(TABLE_ID, catalogBuilder));
@@ -285,13 +285,12 @@ public class TestJoin extends FlinkTestBase {
             table, toWithClause(tableProperties));
     sql(sql);
 
-    TableSchema flinkSchema =
-        TableSchema.builder()
-            .field("info", DataTypes.INT())
-            .field("id", DataTypes.BIGINT())
-            .field("name", DataTypes.STRING())
-            .build();
-    RowType rowType = (RowType) flinkSchema.toRowDataType().getLogicalType();
+    ResolvedSchema flinkSchema =
+        ResolvedSchema.of(
+            Column.physical("info", DataTypes.INT()),
+            Column.physical("id", DataTypes.BIGINT()),
+            Column.physical("name", DataTypes.STRING()));
+    RowType rowType = (RowType) flinkSchema.toSourceRowDataType().getLogicalType();
     KeyedTable keyedTable =
         (KeyedTable)
             MixedFormatUtils.loadMixedTable(MixedFormatTableLoader.of(TABLE_ID, catalogBuilder));

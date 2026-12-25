@@ -43,7 +43,7 @@ import org.apache.flink.streaming.api.functions.source.SourceFunction;
 import org.apache.flink.streaming.api.operators.StreamSource;
 import org.apache.flink.streaming.api.transformations.LegacySourceTransformation;
 import org.apache.flink.streaming.api.transformations.OneInputTransformation;
-import org.apache.flink.table.api.TableSchema;
+import org.apache.flink.table.catalog.ResolvedSchema;
 import org.apache.flink.table.connector.ProviderContext;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.runtime.typeutils.InternalTypeInfo;
@@ -81,7 +81,7 @@ public class FlinkSource {
     private StreamExecutionEnvironment env;
     private MixedTable mixedTable;
     private MixedFormatTableLoader tableLoader;
-    private TableSchema projectedSchema;
+    private ResolvedSchema projectedSchema;
     private List<Expression> filters;
     private ReadableConfig flinkConf = new Configuration();
     private final Map<String, String> properties = new HashMap<>();
@@ -114,7 +114,7 @@ public class FlinkSource {
       return this;
     }
 
-    public Builder project(TableSchema tableSchema) {
+    public Builder project(ResolvedSchema tableSchema) {
       this.projectedSchema = tableSchema;
       return this;
     }
@@ -174,7 +174,7 @@ public class FlinkSource {
         rowType = FlinkSchemaUtil.convert(mixedTable.schema());
       } else {
         contextBuilder.project(
-            FlinkSchemaUtil.convert(
+            org.apache.iceberg.flink.ResolvedSchemaConverter.convert(
                 mixedTable.schema(),
                 org.apache.amoro.flink.FlinkSchemaUtil.filterWatermark(projectedSchema)));
         // If dim table is enabled, we reserve a RowTime field in Emitter.
@@ -238,9 +238,12 @@ public class FlinkSource {
               MixedFormatValidator.MIXED_FORMAT_READ_MODE,
               MixedFormatValidator.MIXED_FORMAT_READ_FILE));
       org.apache.iceberg.flink.source.FlinkSource.Builder builder =
-          org.apache.iceberg.flink.source.FlinkSource.forRowData()
+          org.apache.iceberg.flink.LegacyFlinkSourceBridge.project(
+                  org.apache.iceberg.flink.source.FlinkSource.forRowData(),
+                  projectedSchema == null
+                      ? null
+                      : org.apache.amoro.flink.FlinkSchemaUtil.filterWatermark(projectedSchema))
               .env(env)
-              .project(org.apache.amoro.flink.FlinkSchemaUtil.filterWatermark(projectedSchema))
               .tableLoader(tableLoader)
               .filters(filters)
               .properties(properties)
@@ -276,7 +279,7 @@ public class FlinkSource {
       Schema projectedIcebergSchema =
           projectedSchema == null
               ? mixedTable.schema()
-              : FlinkSchemaUtil.convert(
+              : org.apache.iceberg.flink.ResolvedSchemaConverter.convert(
                   mixedTable.schema(),
                   org.apache.amoro.flink.FlinkSchemaUtil.filterWatermark(projectedSchema));
 

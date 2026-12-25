@@ -47,9 +47,6 @@ import org.apache.amoro.table.TableIdentifier;
 import org.apache.amoro.table.TableProperties;
 import org.apache.amoro.table.UnkeyedTable;
 import org.apache.amoro.utils.CompatiblePropertyUtil;
-import org.apache.flink.table.api.TableColumn;
-import org.apache.flink.table.api.TableColumn.ComputedColumn;
-import org.apache.flink.table.api.TableSchema;
 import org.apache.flink.table.catalog.AbstractCatalog;
 import org.apache.flink.table.catalog.CatalogBaseTable;
 import org.apache.flink.table.catalog.CatalogDatabase;
@@ -57,8 +54,11 @@ import org.apache.flink.table.catalog.CatalogFunction;
 import org.apache.flink.table.catalog.CatalogPartition;
 import org.apache.flink.table.catalog.CatalogPartitionSpec;
 import org.apache.flink.table.catalog.CatalogTable;
-import org.apache.flink.table.catalog.CatalogTableImpl;
+import org.apache.flink.table.catalog.Column;
+import org.apache.flink.table.catalog.Column.ComputedColumn;
 import org.apache.flink.table.catalog.ObjectPath;
+import org.apache.flink.table.catalog.ResolvedCatalogTable;
+import org.apache.flink.table.catalog.ResolvedSchema;
 import org.apache.flink.table.catalog.exceptions.CatalogException;
 import org.apache.flink.table.catalog.exceptions.DatabaseAlreadyExistException;
 import org.apache.flink.table.catalog.exceptions.DatabaseNotExistException;
@@ -205,8 +205,7 @@ public class MixedCatalog extends AbstractCatalog {
 
       List<String> partitionKeys = toPartitionKeys(table.spec(), table.schema());
       return CatalogTable.of(
-          toSchema(mixedTableSchema, MixedFormatUtils.getPrimaryKeys(table), mixedTableProperties)
-              .toSchema(),
+          toSchema(mixedTableSchema, MixedFormatUtils.getPrimaryKeys(table), mixedTableProperties),
           null,
           partitionKeys,
           mixedTableProperties);
@@ -307,9 +306,9 @@ public class MixedCatalog extends AbstractCatalog {
   private void createAmoroTable(
       ObjectPath tablePath, CatalogBaseTable table, boolean ignoreIfExists)
       throws CatalogException, TableAlreadyExistException {
-    TableSchema tableSchema = table.getSchema();
-    // get PhysicalColumn for TableSchema
-    TableSchema physicalSchema = getPhysicalSchema(tableSchema);
+    ResolvedSchema tableSchema = ((ResolvedCatalogTable) table).getResolvedSchema();
+    // Only physical columns are stored in the mixed-format table.
+    ResolvedSchema physicalSchema = getPhysicalSchema(tableSchema);
     Schema icebergSchema = FlinkSchemaUtil.convert(physicalSchema);
     TableBuilder tableBuilder =
         internalCatalog.newTableBuilder(getTableIdentifier(tablePath), icebergSchema);
@@ -649,11 +648,11 @@ public class MixedCatalog extends AbstractCatalog {
   }
 
   private void validateColumnOrder(CatalogBaseTable table) {
-    TableSchema schema = table.getSchema();
-    List<TableColumn> tableColumns = schema.getTableColumns();
+    ResolvedSchema schema = ((ResolvedCatalogTable) table).getResolvedSchema();
+    List<Column> tableColumns = schema.getColumns();
 
     boolean foundComputeColumn = false;
-    for (TableColumn tableColumn : tableColumns) {
+    for (Column tableColumn : tableColumns) {
       if (tableColumn instanceof ComputedColumn) {
         foundComputeColumn = true;
       } else if (foundComputeColumn) {
@@ -671,20 +670,13 @@ public class MixedCatalog extends AbstractCatalog {
    * @param ct2 CatalogTable after
    */
   private static void validateTableSchemaAndPartition(CatalogTable ct1, CatalogTable ct2) {
-    TableSchema ts1 = ct1.getSchema();
-    TableSchema ts2 = ct2.getSchema();
-    boolean equalsPrimary = false;
-
-    if (ts1.getPrimaryKey().isPresent() && ts2.getPrimaryKey().isPresent()) {
-      equalsPrimary =
-          Objects.equal(ts1.getPrimaryKey().get().getType(), ts2.getPrimaryKey().get().getType())
-              && Objects.equal(
-                  ts1.getPrimaryKey().get().getColumns(), ts2.getPrimaryKey().get().getColumns());
-    } else if (!ts1.getPrimaryKey().isPresent() && !ts2.getPrimaryKey().isPresent()) {
-      equalsPrimary = true;
-    }
-
-    if (!(Objects.equal(ts1.getTableColumns(), ts2.getTableColumns())
+    org.apache.flink.table.api.Schema ts1 = ct1.getUnresolvedSchema();
+    org.apache.flink.table.api.Schema ts2 = ct2.getUnresolvedSchema();
+    boolean equalsPrimary =
+        ts1.getPrimaryKey()
+            .map(pk -> pk.getColumnNames())
+            .equals(ts2.getPrimaryKey().map(pk -> pk.getColumnNames()));
+    if (!(Objects.equal(ts1.getColumns(), ts2.getColumns())
         && Objects.equal(ts1.getWatermarkSpecs(), ts2.getWatermarkSpecs())
         && equalsPrimary)) {
       throw new UnsupportedOperationException(
@@ -749,11 +741,11 @@ public class MixedCatalog extends AbstractCatalog {
     fillTableMetaPropertiesIfLookupLike(mixedTableProperties, tableIdentifier);
 
     List<String> partitionKeys = toPartitionKeys(table.spec(), table.schema());
-    return new CatalogTableImpl(
+    return CatalogTable.of(
         toSchema(mixedTableSchema, MixedFormatUtils.getPrimaryKeys(table), mixedTableProperties),
+        null,
         partitionKeys,
-        mixedTableProperties,
-        null);
+        mixedTableProperties);
   }
 
   private void alterKeyedTable(KeyedTable table, CatalogBaseTable newTable) {

@@ -29,7 +29,7 @@ import org.apache.amoro.io.AuthenticatedFileIO;
 import org.apache.amoro.table.KeyedTable;
 import org.apache.amoro.table.MixedTable;
 import org.apache.flink.configuration.Configuration;
-import org.apache.flink.table.api.TableSchema;
+import org.apache.flink.table.catalog.ResolvedSchema;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.types.logical.RowType;
 import org.apache.iceberg.Schema;
@@ -54,10 +54,10 @@ public interface FlinkTaskWriterBaseTest extends FlinkTableTestBase {
   Logger LOG = LoggerFactory.getLogger(FlinkTaskWriterBaseTest.class);
 
   default void testWriteAndReadMixedFormatTable(
-      MixedTable mixedTable, TableSchema flinkTableSchema, RowData expected) {
+      MixedTable mixedTable, ResolvedSchema flinkTableSchema, RowData expected) {
 
     // This is a partial-write schema from Flink engine view.
-    RowType rowType = (RowType) flinkTableSchema.toRowDataType().getLogicalType();
+    RowType rowType = (RowType) flinkTableSchema.toSourceRowDataType().getLogicalType();
 
     try (TaskWriter<RowData> taskWriter = createTaskWriter(mixedTable, rowType)) {
       Assert.assertNotNull(taskWriter);
@@ -82,7 +82,7 @@ public interface FlinkTaskWriterBaseTest extends FlinkTableTestBase {
       Schema selectedSchema,
       MixedTable mixedTable,
       RowData expected,
-      TableSchema flinkTableSchema)
+      ResolvedSchema flinkTableSchema)
       throws IOException {
     List<RowData> records;
     if (mixedTable.isKeyedTable()) {
@@ -129,10 +129,13 @@ public interface FlinkTaskWriterBaseTest extends FlinkTableTestBase {
   }
 
   default List<RowData> recordsOfUnkeyedTable(
-      TableLoader tableLoader, Schema projectedSchema, TableSchema flinkTableSchema)
+      TableLoader tableLoader, Schema projectedSchema, ResolvedSchema flinkTableSchema)
       throws IOException {
     FlinkInputFormat inputFormat =
-        FlinkSource.forRowData().tableLoader(tableLoader).project(flinkTableSchema).buildFormat();
+        org.apache.iceberg.flink.LegacyFlinkSourceBridge.project(
+                FlinkSource.forRowData(), flinkTableSchema)
+            .tableLoader(tableLoader)
+            .buildFormat();
     return runFormat(inputFormat, FlinkSchemaUtil.convert(projectedSchema));
   }
 

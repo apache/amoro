@@ -33,7 +33,8 @@ import org.apache.amoro.table.TableIdentifier;
 import org.apache.flink.runtime.testutils.CommonTestUtils;
 import org.apache.flink.table.api.DataTypes;
 import org.apache.flink.table.api.TableResult;
-import org.apache.flink.table.api.TableSchema;
+import org.apache.flink.table.catalog.Column;
+import org.apache.flink.table.catalog.ResolvedSchema;
 import org.apache.flink.table.data.GenericRowData;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.data.StringData;
@@ -94,16 +95,15 @@ public class TestWatermark extends FlinkTestBase {
             + ", PRIMARY KEY (id, user_id) NOT ENFORCED) PARTITIONED BY(category, name) WITH %s",
         table, toWithClause(tableProperties));
 
-    TableSchema flinkSchema =
-        TableSchema.builder()
-            .field("id", DataTypes.BIGINT())
-            .field("user_id", DataTypes.INT())
-            .field("name", DataTypes.STRING())
-            .field("category", DataTypes.STRING())
-            .field("op_time", DataTypes.TIMESTAMP(3))
-            .field("is_true", DataTypes.BOOLEAN())
-            .build();
-    RowType rowType = (RowType) flinkSchema.toRowDataType().getLogicalType();
+    ResolvedSchema flinkSchema =
+        ResolvedSchema.of(
+            Column.physical("id", DataTypes.BIGINT()),
+            Column.physical("user_id", DataTypes.INT()),
+            Column.physical("name", DataTypes.STRING()),
+            Column.physical("category", DataTypes.STRING()),
+            Column.physical("op_time", DataTypes.TIMESTAMP(3)),
+            Column.physical("is_true", DataTypes.BOOLEAN()));
+    RowType rowType = (RowType) flinkSchema.toSourceRowDataType().getLogicalType();
     KeyedTable keyedTable =
         (KeyedTable)
             MixedFormatUtils.loadMixedTable(
@@ -158,16 +158,15 @@ public class TestWatermark extends FlinkTestBase {
             + ", PRIMARY KEY (id, user_id) NOT ENFORCED) PARTITIONED BY(category, name) WITH %s",
         table, toWithClause(tableProperties));
 
-    TableSchema flinkSchema =
-        TableSchema.builder()
-            .field("id", DataTypes.BIGINT())
-            .field("user_id", DataTypes.INT())
-            .field("name", DataTypes.STRING())
-            .field("category", DataTypes.STRING())
-            .field("op_time", DataTypes.TIMESTAMP(3))
-            .field("is_true", DataTypes.BOOLEAN())
-            .build();
-    RowType rowType = (RowType) flinkSchema.toRowDataType().getLogicalType();
+    ResolvedSchema flinkSchema =
+        ResolvedSchema.of(
+            Column.physical("id", DataTypes.BIGINT()),
+            Column.physical("user_id", DataTypes.INT()),
+            Column.physical("name", DataTypes.STRING()),
+            Column.physical("category", DataTypes.STRING()),
+            Column.physical("op_time", DataTypes.TIMESTAMP(3)),
+            Column.physical("is_true", DataTypes.BOOLEAN()));
+    RowType rowType = (RowType) flinkSchema.toSourceRowDataType().getLogicalType();
     KeyedTable keyedTable =
         (KeyedTable)
             MixedFormatUtils.loadMixedTable(

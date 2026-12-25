@@ -54,7 +54,7 @@ import org.apache.flink.streaming.api.datastream.DataStreamSink;
 import org.apache.flink.streaming.api.datastream.SingleOutputStreamOperator;
 import org.apache.flink.streaming.api.functions.sink.DiscardingSink;
 import org.apache.flink.streaming.api.operators.OneInputStreamOperator;
-import org.apache.flink.table.api.TableSchema;
+import org.apache.flink.table.catalog.ResolvedSchema;
 import org.apache.flink.table.connector.ProviderContext;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.types.logical.RowType;
@@ -94,7 +94,7 @@ public class FlinkSink {
     private ProviderContext context;
     private MixedTable table;
     private MixedFormatTableLoader tableLoader;
-    private TableSchema flinkSchema;
+    private ResolvedSchema flinkSchema;
     private Properties producerConfig;
     private String topic;
     private boolean overwrite = false;
@@ -118,7 +118,7 @@ public class FlinkSink {
       return this;
     }
 
-    public Builder flinkSchema(TableSchema flinkSchema) {
+    public Builder flinkSchema(ResolvedSchema flinkSchema) {
       this.flinkSchema = flinkSchema;
       return this;
     }
@@ -187,7 +187,7 @@ public class FlinkSink {
       table.properties().forEach(config::setString);
 
       RowType flinkSchemaRowType =
-          (RowType) getPhysicalSchema(flinkSchema).toRowDataType().getLogicalType();
+          (RowType) getPhysicalSchema(flinkSchema).toSourceRowDataType().getLogicalType();
       Schema writeSchema =
           TypeUtil.reassignIds(
               FlinkSchemaUtil.convert(getPhysicalSchema(flinkSchema)), table.schema());
