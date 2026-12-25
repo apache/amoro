@@ -30,6 +30,7 @@ import org.apache.ibatis.annotations.Result;
 import org.apache.ibatis.annotations.Results;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
+import org.apache.ibatis.type.EnumOrdinalTypeHandler;
 
 import java.util.List;
 
@@ -104,11 +105,22 @@ public interface ResourceMapper {
   @Delete("DELETE FROM resource WHERE resource_id = #{resourceId}")
   void deleteResource(@Param("resourceId") String resourceId);
 
+  @Delete(
+      "DELETE FROM resource WHERE resource_id = #{resourceId} AND group_name = #{groupName}"
+          + " AND resource_type = 0"
+          + " AND NOT EXISTS (SELECT 1 FROM optimizer WHERE resource_id = #{resourceId})")
+  int deleteUnregisteredOptimizerResource(
+      @Param("resourceId") String resourceId, @Param("groupName") String groupName);
+
   @Select("SELECT * FROM resource WHERE resource_id = #{resourceId}")
   @Results({
     @Result(property = "resourceId", column = "resource_id"),
     @Result(property = "containerName", column = "container_name"),
     @Result(property = "groupName", column = "group_name"),
+    @Result(
+        property = "type",
+        column = "resource_type",
+        typeHandler = EnumOrdinalTypeHandler.class),
     @Result(property = "startTime", column = "start_time", typeHandler = Long2TsConverter.class),
     @Result(property = "threadCount", column = "thread_count"),
     @Result(property = "memoryMb", column = "total_memory"),

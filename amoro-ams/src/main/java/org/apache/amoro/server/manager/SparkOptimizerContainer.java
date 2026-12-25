@@ -22,18 +22,29 @@ import org.apache.amoro.OptimizerProperties;
 import org.apache.amoro.resource.Resource;
 import org.apache.amoro.shade.guava32.com.google.common.base.Preconditions;
 import org.apache.amoro.shade.guava32.com.google.common.collect.Maps;
+import org.apache.amoro.utils.PropertyUtil;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.SystemUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import scala.Tuple2;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.InetAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 
 public class SparkOptimizerContainer extends AbstractOptimizerContainer {
@@ -49,6 +60,10 @@ public class SparkOptimizerContainer extends AbstractOptimizerContainer {
   public static final String SPARK_JOB_URI = "job-uri";
   public static final String YARN_APPLICATION_ID_PROPERTY = "yarn-application-id";
   public static final String KUBERNETES_SUBMISSION_ID_PROPERTY = "kubernetes-submission-id";
+  private static final String YARN_APPLICATION_NAME_PROPERTY = "yarn-application-name";
+  private static final String YARN_CLIENT_DRIVER_PROPERTY = "yarn-client-driver";
+  private static final int YARN_RELEASE_TIMEOUT_SECONDS = 60;
+  private static final long DRIVER_SHUTDOWN_GRACE_MS = 15_000;
   private String sparkMaster;
   private DeployMode deployMode;
   private String sparkHome;
@@ -93,28 +108,36 @@ public class SparkOptimizerContainer extends AbstractOptimizerContainer {
   protected Map<String, String> doScaleOut(Resource resource) {
     if (!deployedOnKubernetes()) {
       resource.getProperties().remove(YARN_APPLICATION_ID_PROPERTY);
+      resource.getProperties().remove(YARN_APPLICATION_NAME_PROPERTY);
+      resource.getProperties().remove(YARN_CLIENT_DRIVER_PROPERTY);
     }
-    String startUpArgs = this.buildOptimizerStartupArgsString(resource);
+    SparkConf sparkConf = optimizerSparkConf(resource);
+    String startUpArgs = buildOptimizerStartupArgsString(resource, sparkConf);
     try {
-      List<String> environmentCommands = exportSystemProperties();
-      if (StringUtils.isBlank(getProxyUser())) {
-        String hadoopUserExport = "export " + ENV_HADOOP_USER_NAME + "=";
-        // Unset the variable for simple authentication, even if AMS inherited it.
-        environmentCommands.replaceAll(
-            command ->
-                command.startsWith(hadoopUserExport) ? "unset " + ENV_HADOOP_USER_NAME : command);
-      }
-      String exportCmd = String.join(" && ", environmentCommands);
-      String startUpCmd = String.format("%s && %s", exportCmd, startUpArgs);
+      boolean yarnClient = isYarnClientMode();
+      String driverHost = yarnClient ? InetAddress.getLocalHost().getHostName() : null;
+      String exportCmd = String.join(" && ", sparkEnvironment());
+      // spark-submit execs the JVM. Replace the shell too so this PID identifies the driver.
+      String startUpCmd =
+          String.format("%s && %s%s", exportCmd, yarnClient ? "exec " : "", startUpArgs);
       String[] cmd = {"/bin/sh", "-c", startUpCmd};
-      LOG.info("Starting spark optimizer using command : {}", startUpCmd);
+      if (yarnClient) {
+        LOG.info("Starting Spark YARN client optimizer {}", resource.getResourceId());
+      } else {
+        LOG.info("Starting spark optimizer using command : {}", startUpCmd);
+      }
       Process exec = new ProcessBuilder(cmd).redirectErrorStream(true).start();
       Map<String, String> startUpStatesMap = Maps.newHashMap();
+      if (yarnClient) {
+        Optional<Instant> startedAt = exec.info().startInstant();
+        if (!startedAt.isPresent()) {
+          exec.destroy();
+          throw new IllegalStateException("Cannot identify the Spark YARN client driver process");
+        }
+        startUpStatesMap.put(
+            YARN_CLIENT_DRIVER_PROPERTY, driverHost + ":" + exec.pid() + ":" + startedAt.get());
+      }
       if (deployedOnKubernetes()) {
-        SparkOptimizerContainer.SparkConf sparkConf =
-            SparkOptimizerContainer.SparkConf.buildFor(loadSparkConfig(), getContainerProperties())
-                .withGroupProperties(resource.getProperties())
-                .build();
         String namespace =
             StringUtils.defaultIfEmpty(
                 sparkConf.configValue(SparkConfKeys.KUBERNETES_NAMESPACE), "default");
@@ -127,6 +150,13 @@ public class SparkOptimizerContainer extends AbstractOptimizerContainer {
                 exec, YarnApplicationIdReader.Engine.SPARK, line -> LOG.info("{}", line));
         if (applicationId != null) {
           startUpStatesMap.put(YARN_APPLICATION_ID_PROPERTY, applicationId);
+          // A retry may run after the container configuration has changed.
+          startUpStatesMap.put(
+              YARN_APPLICATION_NAME_PROPERTY, sparkConf.configValue(SparkConfKeys.APP_NAME));
+          LOG.info(
+              "Submitted Spark YARN application {} for optimizer {}",
+              applicationId,
+              resource.getResourceId());
         } else {
           LOG.warn(
               "Unable to confirm Spark YARN application ID from submission output; "
@@ -141,12 +171,16 @@ public class SparkOptimizerContainer extends AbstractOptimizerContainer {
 
   @Override
   protected String buildOptimizerStartupArgsString(Resource resource) {
-    Map<String, String> sparkConfig = loadSparkConfig();
-    SparkOptimizerContainer.SparkConf resourceSparkConf =
-        SparkOptimizerContainer.SparkConf.buildFor(sparkConfig, getContainerProperties())
-            .withGroupProperties(resource.getProperties())
-            .build();
+    return buildOptimizerStartupArgsString(resource, optimizerSparkConf(resource));
+  }
 
+  private SparkConf optimizerSparkConf(Resource resource) {
+    return SparkConf.buildFor(loadSparkConfig(), getContainerProperties())
+        .withGroupProperties(resource.getProperties())
+        .build();
+  }
+
+  private String buildOptimizerStartupArgsString(Resource resource, SparkConf resourceSparkConf) {
     // Default enable the spark DRA(dynamic resource allocation)
     resourceSparkConf.putToOptions(
         SparkConfKeys.KUBERNETES_DRA_ENABLED,
@@ -164,7 +198,7 @@ public class SparkOptimizerContainer extends AbstractOptimizerContainer {
     String appName =
         StringUtils.defaultIfBlank(
             resourceSparkConf.configValue(SparkConfKeys.APP_NAME),
-            "amoro-spark-optimizer-" + resource.getResourceId());
+            defaultApplicationName(resource));
     Preconditions.checkArgument(
         !StringUtils.containsAny(appName, '\r', '\n'),
         "Spark application name must be on one line");
@@ -192,6 +226,22 @@ public class SparkOptimizerContainer extends AbstractOptimizerContainer {
         jobArgs);
   }
 
+  private static String defaultApplicationName(Resource resource) {
+    return "amoro-spark-optimizer-" + resource.getResourceId();
+  }
+
+  private List<String> sparkEnvironment() throws IOException {
+    List<String> environmentCommands = exportSystemProperties();
+    if (StringUtils.isBlank(getProxyUser())) {
+      String hadoopUserExport = "export " + ENV_HADOOP_USER_NAME + "=";
+      // Unset the variable for simple authentication, even if AMS inherited it.
+      environmentCommands.replaceAll(
+          command ->
+              command.startsWith(hadoopUserExport) ? "unset " + ENV_HADOOP_USER_NAME : command);
+    }
+    return environmentCommands;
+  }
+
   private String getProxyUser() {
     return getContainerProperties()
         .getOrDefault(OptimizerProperties.EXPORT_PROPERTY_PREFIX + ENV_HADOOP_USER_NAME, "hadoop");
@@ -209,6 +259,15 @@ public class SparkOptimizerContainer extends AbstractOptimizerContainer {
 
   private boolean deployedOnKubernetes() {
     return sparkMaster.startsWith("k8s://");
+  }
+
+  @Override
+  public boolean isYarn() {
+    return "yarn".equals(sparkMaster);
+  }
+
+  private boolean isYarnClientMode() {
+    return isYarn() && deployMode == DeployMode.CLIENT;
   }
 
   private void addKubernetesProperties(
@@ -245,12 +304,11 @@ public class SparkOptimizerContainer extends AbstractOptimizerContainer {
 
   @Override
   public void releaseResource(Resource resource) {
-    String releaseCommand;
-    if (deployedOnKubernetes()) {
-      releaseCommand = buildReleaseKubernetesCommand(resource);
-    } else {
-      releaseCommand = buildReleaseYarnCommand(resource);
+    if (isYarn()) {
+      releaseYarnResource(resource);
+      return;
     }
+    String releaseCommand = buildReleaseKubernetesCommand(resource);
     try {
       String exportCmd = String.join(" && ", exportSystemProperties());
       String releaseCmd = exportCmd + " && " + releaseCommand;
@@ -262,14 +320,140 @@ public class SparkOptimizerContainer extends AbstractOptimizerContainer {
     }
   }
 
-  private String buildReleaseYarnCommand(Resource resource) {
-    Preconditions.checkArgument(
-        resource.getProperties().containsKey(YARN_APPLICATION_ID_PROPERTY),
-        "Cannot find %s from optimizer start up stats",
-        YARN_APPLICATION_ID_PROPERTY);
-    String applicationId = resource.getProperties().get(YARN_APPLICATION_ID_PROPERTY);
-    return String.format(
-        "%s/bin/spark-submit --kill %s --master %s", sparkHome, applicationId, sparkMaster);
+  private void releaseYarnResource(Resource resource) {
+    String applicationId = resource.getProperties().get(Resource.PROPERTY_JOB_ID);
+    String expectedName = null;
+    if (StringUtils.isBlank(applicationId)) {
+      // Only new submissions record the name alongside the confirmed ID. For legacy logs,
+      // require the resource-specific default name rather than trusting a shared custom name.
+      Preconditions.checkArgument(
+          StringUtils.isNotBlank(resource.getResourceId()), "Missing Spark optimizer resource ID");
+      applicationId = resource.getProperties().get(YARN_APPLICATION_ID_PROPERTY);
+      expectedName =
+          resource
+              .getProperties()
+              .getOrDefault(YARN_APPLICATION_NAME_PROPERTY, defaultApplicationName(resource));
+    }
+    try {
+      YarnApplicationRelease application =
+          new YarnApplicationRelease(
+              sparkEnvironment(), applicationId, expectedName, YARN_RELEASE_TIMEOUT_SECONDS);
+      LOG.info(
+          "Checking Spark YARN application {} for optimizer {}",
+          applicationId,
+          resource.getResourceId());
+      // If RM is unreachable, leave the client driver and its heartbeat intact for a retry.
+      boolean terminal = application.isTerminal();
+      boolean driverVerified = true;
+      if (isYarnClientMode() || resource.getProperties().containsKey(YARN_CLIENT_DRIVER_PROPERTY)) {
+        // Killing the application alone can leave a client driver serving requests without Spark.
+        long shutdownStartNanos = System.nanoTime();
+        driverVerified = stopLocalYarnClientDriver(resource);
+        // Graceful driver shutdown has its own timeout, separate from the YARN CLI budget.
+        application.excludeDriverShutdownTime(shutdownStartNanos);
+      }
+      if (!terminal) {
+        application.killAndAwaitTermination();
+      }
+      if (!driverVerified) {
+        LOG.warn(
+            "Spark YARN application {} is terminal, but AMS could not verify the client driver "
+                + "for optimizer {}. Check the original AMS host.",
+            applicationId,
+            resource.getResourceId());
+      }
+    } catch (IOException e) {
+      throw new UncheckedIOException("Failed to release YARN application " + applicationId, e);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException("Interrupted releasing YARN application " + applicationId, e);
+    }
+  }
+
+  private boolean stopLocalYarnClientDriver(Resource resource)
+      throws IOException, InterruptedException {
+    String identity = resource.getProperties().get(YARN_CLIENT_DRIVER_PROPERTY);
+    if (identity == null) {
+      return false;
+    }
+    String[] parts = identity.split(":", 3);
+    Preconditions.checkState(parts.length == 3, "Invalid Spark YARN client driver identity");
+    long pid = Long.parseLong(parts[1]);
+    Preconditions.checkState(pid > 0, "Invalid Spark YARN client driver PID");
+    Instant startedAt = Instant.parse(parts[2]);
+    if (!InetAddress.getLocalHost().getHostName().equals(parts[0])) {
+      return false;
+    }
+    Optional<ProcessHandle> process = ProcessHandle.of(pid);
+    if (process.isEmpty() || !process.get().isAlive()) {
+      return true;
+    }
+
+    ProcessHandle driver = process.get();
+    ProcessHandle.Info info = driver.info();
+    Instant actualStart = info.startInstant().orElse(null);
+    if (!driver.isAlive()) {
+      return true;
+    }
+    Preconditions.checkState(actualStart != null, "Cannot verify Spark client driver start time");
+    if (!startedAt.equals(actualStart)) {
+      // The original driver has exited and its PID has been reused.
+      return true;
+    }
+    String resourceId = resource.getResourceId();
+    List<String> args = Arrays.asList(info.arguments().orElse(new String[0]));
+    if (!matchesDriverArguments(args, resourceId) && SystemUtils.IS_OS_LINUX) {
+      // Linux JDK 11 may omit or truncate argv past one page. Read the NUL-separated
+      // arguments of this one PID, without logging them.
+      try {
+        String commandLine =
+            Files.readString(
+                Path.of("/proc", Long.toString(driver.pid()), "cmdline"),
+                StandardCharsets.ISO_8859_1);
+        args = Arrays.asList(commandLine.split("\\x00"));
+      } catch (NoSuchFileException e) {
+        if (driver.isAlive()) {
+          throw e;
+        }
+        return true;
+      }
+    }
+    if (!driver.isAlive()) {
+      return true;
+    }
+    Preconditions.checkState(
+        matchesDriverArguments(args, resourceId)
+            && driver.info().startInstant().filter(startedAt::equals).isPresent(),
+        "PID does not match the Spark YARN client driver for optimizer %s",
+        resourceId);
+
+    long timeoutMs =
+        PropertyUtil.propertyAsLong(
+            resource.getProperties(),
+            OptimizerProperties.OPTIMIZER_SHUTDOWN_TIMEOUT_MS,
+            OptimizerProperties.OPTIMIZER_SHUTDOWN_TIMEOUT_MS_DEFAULT);
+    if (Thread.interrupted()) {
+      throw new InterruptedException();
+    }
+    Preconditions.checkState(
+        driver.destroy() || !driver.isAlive(),
+        "Could not stop the Spark YARN client driver for optimizer %s",
+        resourceId);
+    try {
+      driver.onExit().get(timeoutMs + DRIVER_SHUTDOWN_GRACE_MS, TimeUnit.MILLISECONDS);
+    } catch (ExecutionException | TimeoutException e) {
+      throw new IllegalStateException(
+          "Spark YARN client driver did not exit for optimizer " + resourceId, e);
+    }
+    return true;
+  }
+
+  private static boolean matchesDriverArguments(List<String> args, String resourceId) {
+    int idArg = args.lastIndexOf("-id");
+    return args.contains(SPARK_JOB_MAIN_CLASS)
+        && idArg >= 0
+        && idArg + 1 < args.size()
+        && resourceId.equals(args.get(idArg + 1));
   }
 
   private String buildReleaseKubernetesCommand(Resource resource) {

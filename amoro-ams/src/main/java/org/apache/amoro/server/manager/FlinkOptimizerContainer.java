@@ -72,6 +72,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 public class FlinkOptimizerContainer extends AbstractOptimizerContainer {
@@ -96,6 +97,7 @@ public class FlinkOptimizerContainer extends AbstractOptimizerContainer {
   public static final String KUBERNETES_CLUSTER_ID_PROPERTY = "kubernetes-cluster-id";
   public static final String SESSION_CLUSTER_JOB_ID = "session-cluster-job-id";
 
+  private static final Pattern FLINK_JOB_ID_PATTERN = Pattern.compile("[0-9a-fA-F]{32}");
   private static final long FLINK_CLIENT_TIMEOUT_SECOND_DEFAULT = 30; // 30s
 
   private final Supplier<ExecutorService> clientExecutorServiceSupplier =
@@ -150,8 +152,13 @@ public class FlinkOptimizerContainer extends AbstractOptimizerContainer {
   }
 
   @Override
+  public boolean isYarn() {
+    return target == Target.YARN_PER_JOB || target == Target.YARN_APPLICATION;
+  }
+
+  @Override
   protected Map<String, String> doScaleOut(Resource resource) {
-    if (target == Target.YARN_PER_JOB || target == Target.YARN_APPLICATION) {
+    if (isYarn()) {
       resource.getProperties().remove(YARN_APPLICATION_ID_PROPERTY);
     }
     if (target.runByFlinkRestClient()) {
@@ -176,7 +183,7 @@ public class FlinkOptimizerContainer extends AbstractOptimizerContainer {
         String[] cmd = {"/bin/sh", "-c", startUpCmd};
         LOG.info("Starting flink optimizer using command : {}", startUpCmd);
         ProcessBuilder processBuilder = new ProcessBuilder(cmd);
-        if (target == Target.YARN_PER_JOB || target == Target.YARN_APPLICATION) {
+        if (isYarn()) {
           processBuilder.redirectErrorStream(true);
         }
         Process exec = processBuilder.start();
@@ -230,10 +237,7 @@ public class FlinkOptimizerContainer extends AbstractOptimizerContainer {
         FlinkConfKeys.TASK_MANAGER_TOTAL_PROCESS_MEMORY,
         MemorySize.ofMebiBytes(taskManagerMemory).toString());
     resourceFlinkConf.putToOptions(
-        FlinkConfKeys.YARN_APPLICATION_JOB_NAME,
-        String.join(
-            "-", "Amoro-flink-optimizer", resource.getGroupName(), resource.getResourceId()));
-
+        FlinkConfKeys.YARN_APPLICATION_JOB_NAME, yarnApplicationName(resource));
     String flinkAction = target.isApplicationMode() ? "run-application" : "run";
     if (Target.KUBERNETES_APPLICATION == target) {
       addKubernetesProperties(resource, resourceFlinkConf);
@@ -391,8 +395,8 @@ public class FlinkOptimizerContainer extends AbstractOptimizerContainer {
       switch (target) {
         case YARN_APPLICATION:
         case YARN_PER_JOB:
-          releaseCommand = buildReleaseYarnCommand(resource);
-          break;
+          releaseYarnResource(resource);
+          return;
         case KUBERNETES_APPLICATION:
           releaseCommand = buildReleaseKubernetesCommand(resource);
           break;
@@ -412,21 +416,65 @@ public class FlinkOptimizerContainer extends AbstractOptimizerContainer {
     }
   }
 
-  private String buildReleaseYarnCommand(Resource resource) {
-    Preconditions.checkArgument(
-        resource.getProperties().containsKey(YARN_APPLICATION_ID_PROPERTY),
-        "Cannot find %s from optimizer start up stats",
-        YARN_APPLICATION_ID_PROPERTY);
+  private void releaseYarnResource(Resource resource) {
     String applicationId = resource.getProperties().get(YARN_APPLICATION_ID_PROPERTY);
-    String options = "-Dyarn.application.id=" + applicationId;
-
     Preconditions.checkArgument(
-        resource.getProperties().containsKey(Resource.PROPERTY_JOB_ID),
-        "Cannot find %s from optimizer properties",
-        Resource.PROPERTY_JOB_ID);
-    String jobId = resource.getProperties().get(Resource.PROPERTY_JOB_ID);
-    return String.format(
-        "%s/bin/flink cancel -t %s %s %s", flinkHome, target.getValue(), options, jobId);
+        StringUtils.isNotBlank(resource.getGroupName())
+            && StringUtils.isNotBlank(resource.getResourceId()),
+        "Cannot identify the Flink optimizer resource");
+    Exception cancelFailure = null;
+    try {
+      List<String> exports = exportSystemProperties();
+      YarnApplicationRelease application =
+          new YarnApplicationRelease(
+              exports, applicationId, yarnApplicationName(resource), flinkClientTimeoutSecond);
+      if (application.isTerminal()) {
+        return;
+      }
+
+      String jobId = resource.getProperties().get(Resource.PROPERTY_JOB_ID);
+      Preconditions.checkArgument(
+          jobId != null && FLINK_JOB_ID_PATTERN.matcher(jobId).matches(),
+          "Missing or invalid Flink optimizer job ID");
+      try {
+        ExecUtil.exec(
+            ExecUtil.shellCommand(
+                exports,
+                "exec \"$@\"",
+                flinkHome + "/bin/flink",
+                "cancel",
+                "-t",
+                target.getValue(),
+                "-Dyarn.application.id=" + applicationId,
+                jobId),
+            application.deadlineNanos(),
+            "Cancel Flink optimizer job");
+      } catch (IOException | IllegalStateException e) {
+        // The job may disappear between the initial check and cancel. Only RM can confirm release.
+        cancelFailure = e;
+      }
+
+      application.awaitTermination();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      if (cancelFailure != null) {
+        e.addSuppressed(cancelFailure);
+      }
+      throw new IllegalStateException(
+          "Interrupted while releasing Flink YARN application " + applicationId, e);
+    } catch (IOException | IllegalStateException e) {
+      if (cancelFailure != null) {
+        cancelFailure.addSuppressed(e);
+      }
+      throw new IllegalStateException(
+          "Failed to confirm release of Flink YARN application " + applicationId,
+          cancelFailure == null ? e : cancelFailure);
+    }
+  }
+
+  private static String yarnApplicationName(Resource resource) {
+    return String.join(
+        "-", "Amoro-flink-optimizer", resource.getGroupName(), resource.getResourceId());
   }
 
   private String buildReleaseKubernetesCommand(Resource resource) {
