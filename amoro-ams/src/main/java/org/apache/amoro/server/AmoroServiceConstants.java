@@ -18,7 +18,16 @@
 
 package org.apache.amoro.server;
 
+import org.apache.amoro.TableFormat;
+import org.apache.amoro.shade.guava32.com.google.common.collect.ImmutableSet;
+
+import java.util.Set;
+
 public class AmoroServiceConstants {
+
+  /** Process plugins can create table runtimes for formats outside AMS self-optimizing. */
+  public static final Set<TableFormat> SELF_OPTIMIZING_FORMATS =
+      ImmutableSet.of(TableFormat.ICEBERG, TableFormat.MIXED_ICEBERG, TableFormat.MIXED_HIVE);
 
   public static final long INVALID_TIME = 0;
 

@@ -22,6 +22,7 @@ import org.apache.amoro.AmoroTable;
 import org.apache.amoro.TableFormat;
 import org.apache.amoro.TableRuntime;
 import org.apache.amoro.config.TableConfiguration;
+import org.apache.amoro.server.AmoroServiceConstants;
 import org.apache.amoro.server.optimizing.OptimizingStatus;
 import org.apache.amoro.shade.guava32.com.google.common.base.Preconditions;
 import org.slf4j.Logger;
@@ -132,9 +133,8 @@ public abstract class RuntimeHandlerChain {
     }
   }
 
-  // Currently, paimon is unsupported
   protected boolean formatSupported(TableFormat format) {
-    return format.in(TableFormat.ICEBERG, TableFormat.MIXED_ICEBERG, TableFormat.MIXED_HIVE);
+    return AmoroServiceConstants.SELF_OPTIMIZING_FORMATS.contains(format);
   }
 
   protected abstract void handleStatusChanged(

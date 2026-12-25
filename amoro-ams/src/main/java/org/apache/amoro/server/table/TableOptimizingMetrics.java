@@ -237,6 +237,9 @@ public class TableOptimizingMetrics extends AbstractTableMetrics {
 
   @Override
   public void registerMetrics(MetricRegistry registry) {
+    if (!AmoroServiceConstants.SELF_OPTIMIZING_FORMATS.contains(identifier.getFormat())) {
+      return;
+    }
     if (globalRegistry == null) {
       // register status duration metrics
       registerMetric(
