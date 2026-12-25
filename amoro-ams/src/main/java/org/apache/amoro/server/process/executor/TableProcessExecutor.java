@@ -24,6 +24,7 @@ import org.apache.amoro.process.ProcessStatus;
 import org.apache.amoro.process.TableProcess;
 import org.apache.amoro.process.TableProcessStore;
 import org.apache.amoro.server.persistence.PersistentBase;
+import org.apache.amoro.server.process.DefaultTableProcessStore;
 import org.apache.amoro.shade.guava32.com.google.common.base.Strings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -61,7 +62,7 @@ public class TableProcessExecutor extends PersistentBase implements Runnable {
     ProcessStatus status;
     String message = "";
 
-    if (isTableProcessCanceling(store.getStatus())) {
+    if (DefaultTableProcessStore.isCancellationRequested(store)) {
       LOG.info(
           "Table process {} with identifier {} may have been in canceling, exit submit process.",
           store.getProcessId(),
@@ -70,117 +71,137 @@ public class TableProcessExecutor extends PersistentBase implements Runnable {
     }
 
     try {
-      if (store.getStatus() == ProcessStatus.UNKNOWN
-          || store.getStatus() == ProcessStatus.PENDING
-          || Strings.isNullOrEmpty(store.getExternalProcessIdentifier())) {
-        externalProcessIdentifier = executeEngine.submitTableProcess(tableProcess);
-        LOG.info(
-            "Submit table process {} to engine {} success, external process identifier is {}",
-            store.getProcessId(),
-            executeEngine.engineType(),
-            externalProcessIdentifier);
-      } else {
-        externalProcessIdentifier = store.getExternalProcessIdentifier();
-      }
-
-      validateIdentifier(externalProcessIdentifier);
-
-      status = executeEngine.getStatus(externalProcessIdentifier);
-
-      // If the engine returns UNKNOWN, the process was lost (e.g., AMS restart cleared
-      // LocalExecutionEngine's in-memory process map). Treat it as FAILED so the process
-      // is properly terminated and optionally retried, rather than being stuck in UNKNOWN.
-      if (status == ProcessStatus.UNKNOWN) {
-        LOG.warn(
-            "Table process {} got UNKNOWN status from engine (identifier={}), "
-                + "likely due to AMS restart or process loss, marking as FAILED",
-            store.getProcessId(),
-            externalProcessIdentifier);
-        status = ProcessStatus.FAILED;
-        message = "Process lost: engine returned UNKNOWN status";
-      } else {
-        store.tryTransitState(
-            status,
-            ProcessEvent.SUBMIT_REQUESTED,
-            externalProcessIdentifier,
-            "Complete Submitted.",
-            tableProcess.getProcessParameters(),
-            tableProcess.getSummary());
-      }
-
-      while (isTableProcessExecuting(status)) {
-        if (isTableProcessCanceling(store.getStatus())) {
+      try {
+        if (store.getStatus() == ProcessStatus.UNKNOWN
+            || store.getStatus() == ProcessStatus.PENDING
+            || Strings.isNullOrEmpty(store.getExternalProcessIdentifier())) {
+          externalProcessIdentifier = executeEngine.submitTableProcess(tableProcess);
           LOG.info(
-              "Table process {} with identifier {} may have been in canceling, exit submit process.",
+              "Submit table process {} to engine {} success, external process identifier is {}",
+              store.getProcessId(),
+              executeEngine.engineType(),
+              externalProcessIdentifier);
+        } else {
+          externalProcessIdentifier = store.getExternalProcessIdentifier();
+        }
+
+        validateIdentifier(externalProcessIdentifier);
+        if (DefaultTableProcessStore.isCancellationRequested(store)) {
+          return;
+        }
+
+        status = executeEngine.getStatus(externalProcessIdentifier);
+
+        // If the engine returns UNKNOWN, the process was lost (e.g., AMS restart cleared
+        // LocalExecutionEngine's in-memory process map). Treat it as FAILED so the process
+        // is properly terminated and optionally retried, rather than being stuck in UNKNOWN.
+        if (status == ProcessStatus.UNKNOWN) {
+          LOG.warn(
+              "Table process {} got UNKNOWN status from engine (identifier={}), "
+                  + "likely due to AMS restart or process loss, marking as FAILED",
+              store.getProcessId(),
+              externalProcessIdentifier);
+          status = ProcessStatus.FAILED;
+          message = "Process lost: engine returned UNKNOWN status";
+        } else {
+          store.tryTransitState(
+              status,
+              ProcessEvent.SUBMIT_REQUESTED,
+              externalProcessIdentifier,
+              "Complete Submitted.",
+              tableProcess.getProcessParameters(),
+              tableProcess.getSummary());
+        }
+
+        while (isTableProcessExecuting(status)) {
+          if (DefaultTableProcessStore.isCancellationRequested(store)) {
+            LOG.info(
+                "Table process {} with identifier {} may have been in canceling, exit submit process.",
+                store.getProcessId(),
+                externalProcessIdentifier);
+            return;
+          }
+          try {
+            Thread.sleep(DEFAULT_POLL_INTERVAL_MS);
+          } catch (InterruptedException e) {
+            throw e;
+          }
+          status = executeEngine.getStatus(externalProcessIdentifier);
+        }
+      } catch (Throwable t) {
+        if (t instanceof InterruptedException) {
+          LOG.info(
+              "Table process {} with identifier {} may have been interrupted by process service disposing, exit submit process.",
               store.getProcessId(),
               externalProcessIdentifier);
           return;
+        } else {
+          status = ProcessStatus.FAILED;
+          message = t.getMessage();
         }
-        try {
-          Thread.sleep(DEFAULT_POLL_INTERVAL_MS);
-        } catch (InterruptedException e) {
-          throw e;
-        }
-        status = executeEngine.getStatus(externalProcessIdentifier);
       }
-    } catch (Throwable t) {
-      if (t instanceof InterruptedException) {
-        LOG.info(
-            "Table process {} with identifier {} may have been interrupted by process service disposing, exit submit process.",
-            store.getProcessId(),
-            externalProcessIdentifier);
-        return;
+
+      LOG.info("The process {} is finished with status {}", tableProcess, status);
+      if (status == ProcessStatus.KILLED) {
+        store.tryTransitState(
+            status,
+            ProcessEvent.KILL_REQUESTED,
+            store.getExternalProcessIdentifier(),
+            "Gracefully Killed.",
+            tableProcess.getProcessParameters(),
+            tableProcess.getSummary());
+      } else if (status == ProcessStatus.CANCELED) {
+        store.tryTransitState(
+            status,
+            ProcessEvent.CANCEL_REQUESTED,
+            store.getExternalProcessIdentifier(),
+            "Gracefully Cancelled.",
+            tableProcess.getProcessParameters(),
+            tableProcess.getSummary());
+      } else if (status == ProcessStatus.CLOSED) {
+        store.tryTransitState(
+            status,
+            ProcessEvent.KILL_REQUESTED,
+            store.getExternalProcessIdentifier(),
+            "Gracefully Closed.",
+            tableProcess.getProcessParameters(),
+            tableProcess.getSummary());
+      } else if (status == ProcessStatus.FAILED) {
+        store.tryTransitState(
+            status,
+            ProcessEvent.COMPLETE_FAILED,
+            store.getExternalProcessIdentifier(),
+            message,
+            tableProcess.getProcessParameters(),
+            tableProcess.getSummary());
+      } else if (status == ProcessStatus.SUCCESS) {
+        store.tryTransitState(
+            status,
+            ProcessEvent.COMPLETE_SUCCESS,
+            store.getExternalProcessIdentifier(),
+            "Complete Success",
+            tableProcess.getProcessParameters(),
+            tableProcess.getSummary());
       } else {
-        status = ProcessStatus.FAILED;
-        message = t.getMessage();
+        LOG.warn("Un expected terminal status: {} for process: {}.", status, store.getProcessId());
+      }
+    } finally {
+      // ProcessService cancels the recorded identifier. Compensate only when cancellation
+      // won before this attempt's identifier was recorded, before a callback can start a retry.
+      if (!Strings.isNullOrEmpty(externalProcessIdentifier)
+          && DefaultTableProcessStore.isCancellationRequested(store)
+          && !externalProcessIdentifier.equals(store.getExternalProcessIdentifier())) {
+        try {
+          executeEngine.tryCancelTableProcess(tableProcess, externalProcessIdentifier);
+        } catch (Exception e) {
+          LOG.error(
+              "Failed to cancel submitted process {} with identifier {}",
+              store.getProcessId(),
+              externalProcessIdentifier,
+              e);
+        }
       }
     }
-
-    LOG.info("The process {} is finished with status {}", tableProcess, status);
-    if (status == ProcessStatus.KILLED) {
-      store.tryTransitState(
-          status,
-          ProcessEvent.KILL_REQUESTED,
-          store.getExternalProcessIdentifier(),
-          "Gracefully Killed.",
-          tableProcess.getProcessParameters(),
-          tableProcess.getSummary());
-    } else if (status == ProcessStatus.CANCELED) {
-      store.tryTransitState(
-          status,
-          ProcessEvent.CANCEL_REQUESTED,
-          store.getExternalProcessIdentifier(),
-          "Gracefully Cancelled.",
-          tableProcess.getProcessParameters(),
-          tableProcess.getSummary());
-    } else if (status == ProcessStatus.CLOSED) {
-      store.tryTransitState(
-          status,
-          ProcessEvent.KILL_REQUESTED,
-          store.getExternalProcessIdentifier(),
-          "Gracefully Closed.",
-          tableProcess.getProcessParameters(),
-          tableProcess.getSummary());
-    } else if (status == ProcessStatus.FAILED) {
-      store.tryTransitState(
-          status,
-          ProcessEvent.COMPLETE_FAILED,
-          store.getExternalProcessIdentifier(),
-          message,
-          tableProcess.getProcessParameters(),
-          tableProcess.getSummary());
-    } else if (status == ProcessStatus.SUCCESS) {
-      store.tryTransitState(
-          status,
-          ProcessEvent.COMPLETE_SUCCESS,
-          store.getExternalProcessIdentifier(),
-          "Complete Success",
-          tableProcess.getProcessParameters(),
-          tableProcess.getSummary());
-    } else {
-      LOG.warn("Un expected terminal status: {} for process: {}.", status, store.getProcessId());
-    }
-
     if (finishedCallback != null) {
       finishedCallback.run();
     }
@@ -211,16 +232,6 @@ public class TableProcessExecutor extends PersistentBase implements Runnable {
               "The process %s is submitted or recovered from a illegal external process identifier.",
               tableProcess));
     }
-  }
-
-  /**
-   * Whether a process is in canceling/canceled status.
-   *
-   * @param status process status
-   * @return true if canceling/canceled
-   */
-  private boolean isTableProcessCanceling(ProcessStatus status) {
-    return (status == ProcessStatus.CANCELING || status == ProcessStatus.CANCELED);
   }
 
   /**

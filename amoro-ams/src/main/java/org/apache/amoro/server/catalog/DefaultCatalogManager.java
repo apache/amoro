@@ -47,6 +47,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -166,17 +167,21 @@ public class DefaultCatalogManager extends PersistentBase implements CatalogMana
 
   @Override
   public List<ServerCatalog> getServerCatalogs() {
-    return listCatalogMetas().stream()
-        .map(
-            c -> {
-              ServerCatalog serverCatalog =
-                  serverCatalogMap.computeIfAbsent(
-                      c.getCatalogName(),
-                      n -> CatalogBuilder.buildServerCatalog(c, serverConfiguration));
-              serverCatalog.reload(c);
-              return serverCatalog;
-            })
-        .collect(Collectors.toList());
+    List<CatalogMeta> catalogMetas = listCatalogMetas();
+    List<ServerCatalog> catalogs = new ArrayList<>(catalogMetas.size());
+    for (CatalogMeta catalogMeta : catalogMetas) {
+      String name = catalogMeta.getCatalogName();
+      try {
+        ServerCatalog catalog =
+            serverCatalogMap.computeIfAbsent(
+                name, n -> CatalogBuilder.buildServerCatalog(catalogMeta, serverConfiguration));
+        catalog.reload(catalogMeta);
+        catalogs.add(catalog);
+      } catch (Exception e) {
+        LOG.error("Failed to load or reload catalog {}, skipping", name, e);
+      }
+    }
+    return catalogs;
   }
 
   @Override
@@ -274,6 +279,9 @@ public class DefaultCatalogManager extends PersistentBase implements CatalogMana
     String newType = CatalogUtil.normalizeMetastoreType(newMeta.getCatalogType());
     if (!oldType.equals(newType)) {
       throw new IllegalMetadataException("Cannot update catalog type");
+    }
+    if (!isInternal(newMeta)) {
+      ExternalCatalog.validateNameFilters(newMeta);
     }
 
     // Lance cannot mix with other table formats in REST/Hive catalogs; reject before persisting.

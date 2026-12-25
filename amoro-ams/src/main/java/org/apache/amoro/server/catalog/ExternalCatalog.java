@@ -55,6 +55,17 @@ public class ExternalCatalog extends ServerCatalog {
     updateTableFilter(getMetadata());
   }
 
+  @Override
+  protected void validateMetadata(CatalogMeta metadata) {
+    validateNameFilters(metadata);
+  }
+
+  /** Validate both name filters without changing the live catalog. */
+  static void validateNameFilters(CatalogMeta metadata) {
+    filterPattern(metadata, CatalogMetaProperties.KEY_DATABASE_FILTER);
+    filterPattern(metadata, CatalogMetaProperties.KEY_TABLE_FILTER);
+  }
+
   public void syncTable(String database, String tableName, TableFormat format) {
     ServerTableIdentifier tableIdentifier =
         ServerTableIdentifier.of(getMetadata().getCatalogName(), database, tableName, format);
@@ -86,6 +97,7 @@ public class ExternalCatalog extends ServerCatalog {
 
   @Override
   public List<String> listDatabases() {
+    checkMetadataReady();
     return doAs(
         () ->
             unifiedCatalog.listDatabases().stream()
@@ -103,6 +115,7 @@ public class ExternalCatalog extends ServerCatalog {
 
   @Override
   public List<TableIDWithFormat> listTables() {
+    checkMetadataReady();
     return doAs(
         () ->
             unifiedCatalog.listDatabases().stream()
@@ -113,6 +126,7 @@ public class ExternalCatalog extends ServerCatalog {
 
   @Override
   public List<TableIDWithFormat> listTables(String database) {
+    checkMetadataReady();
     return doAs(
         () ->
             new ArrayList<>(
@@ -140,23 +154,16 @@ public class ExternalCatalog extends ServerCatalog {
   }
 
   private void updateDatabaseFilter(CatalogMeta metadata) {
-    String databaseFilter =
-        metadata.getCatalogProperties().get(CatalogMetaProperties.KEY_DATABASE_FILTER);
-    if (databaseFilter != null) {
-      databaseFilterPattern = Pattern.compile(databaseFilter);
-    } else {
-      databaseFilterPattern = null;
-    }
+    databaseFilterPattern = filterPattern(metadata, CatalogMetaProperties.KEY_DATABASE_FILTER);
   }
 
   private void updateTableFilter(CatalogMeta metadata) {
-    String tableFilter =
-        metadata.getCatalogProperties().get(CatalogMetaProperties.KEY_TABLE_FILTER);
-    if (tableFilter != null) {
-      tableFilterPattern = Pattern.compile(tableFilter);
-    } else {
-      tableFilterPattern = null;
-    }
+    tableFilterPattern = filterPattern(metadata, CatalogMetaProperties.KEY_TABLE_FILTER);
+  }
+
+  private static Pattern filterPattern(CatalogMeta metadata, String key) {
+    String value = metadata.getCatalogProperties().get(key);
+    return value == null ? null : Pattern.compile(value);
   }
 
   private <T> T doAs(Callable<T> callable) {

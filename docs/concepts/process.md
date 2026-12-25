@@ -58,16 +58,18 @@ Process configuration is split between AMS service settings, plugin configuratio
    The process plugin configuration contains both **process-factories.yaml** and **execute-engines.yaml**. This layer registers available actions and execution engines. The shipped `iceberg` factory registers actions and their trigger intervals. The built-in `local` engine executes actions inside the AMS JVM using thread pools. An action must be registered for the table format. The factory also needs an enabled local engine before it can trigger these maintenance processes.
 
 3. **Table properties and format eligibility**
-   Individual tables can enable or disable cleanup actions using table properties. For example:
+   The `iceberg` factory checks the following table properties for Iceberg, Mixed-Iceberg, and Mixed-Hive tables.
    - `table-expire.enabled` (default `true`)
    - `clean-orphan-file.enabled` (default `false`)
    - `clean-dangling-delete-files.enabled` (default `true`)
    - `data-expire.enabled` (default `false`)
    - `tag.auto-create.enabled` (default `false`)
 
-   The `gc.enabled` property (default `true`) gates snapshot expiration, orphan file cleaning, dangling delete file cleaning, and data expiration. For data expiration, the table must also define a valid expiration field and a positive retention time.
+   For these formats, `gc.enabled` (default `true`) gates snapshot expiration, orphan file cleaning, dangling delete file cleaning, and data expiration. For data expiration, the table must also define a valid expiration field and a positive retention time.
 
    Format restrictions apply: `auto-create-tags` is only available for `ICEBERG` tables; `sync-hive-tables` is only available for `MIXED_HIVE` tables.
+
+   [Paimon snapshot expiration](../paimon-format/#snapshot-expiration) uses the `paimon` factory, which is disabled by default. Once you enable it and configure the expiration interval, AMS expires snapshots for eligible tables with `write-only=true`. The table property `amoro.expire-snapshots.enabled` defaults to `true`. Set it to `false` to exclude a table.
 
 A table is eligible for an action only when all relevant checks pass. Even then, an interval defines when the action is *scheduled*, not a guarantee that it runs at that exact moment.
 

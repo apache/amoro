@@ -29,12 +29,28 @@ import org.apache.amoro.process.ProcessStatus;
 import org.apache.amoro.process.TableProcess;
 import org.apache.amoro.process.TableProcessStore;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mockito;
 
 import java.util.concurrent.atomic.AtomicReference;
 
 /** Tests for {@link TableProcessExecutor}. */
 public class TestTableProcessExecutor {
+
+  @ParameterizedTest
+  @EnumSource(
+      value = ProcessStatus.class,
+      names = {"CANCELING", "CANCELED"})
+  void skipsExecutionWhenStoreReportsCancellation(ProcessStatus status) {
+    TableProcessStore store = Mockito.mock(TableProcessStore.class);
+    when(store.getStatus()).thenReturn(status);
+    ExecuteEngine engine = Mockito.mock(ExecuteEngine.class);
+
+    new TableProcessExecutor(Mockito.mock(TableProcess.class), store, engine).run();
+
+    Mockito.verifyNoInteractions(engine);
+  }
 
   /**
    * When a recovered process has a non-empty externalProcessIdentifier and the engine returns

@@ -53,7 +53,7 @@ public class DefaultTableProcessStore extends PersistentBase implements TablePro
       new java.util.concurrent.locks.ReentrantLock();
   private final java.util.concurrent.atomic.AtomicInteger highestPriority =
       new java.util.concurrent.atomic.AtomicInteger(0);
-  private volatile boolean terminalRequested = false;
+  private volatile ProcessEvent terminalRequest;
 
   /**
    * Create a store for a table process with initial metadata.
@@ -129,6 +129,42 @@ public class DefaultTableProcessStore extends PersistentBase implements TablePro
   @Override
   public ProcessStatus getStatus() {
     return meta.getStatus();
+  }
+
+  /** AMS can accept a cancellation before it is visible in the persisted status. */
+  public static boolean isCancellationRequested(TableProcessStore store) {
+    if (store instanceof DefaultTableProcessStore
+        && ((DefaultTableProcessStore) store).terminalRequest == ProcessEvent.CANCEL_REQUESTED) {
+      return true;
+    }
+    ProcessStatus status = store.getStatus();
+    return status == ProcessStatus.CANCELING || status == ProcessStatus.CANCELED;
+  }
+
+  /** Discard the captured summary if a retry started before cancellation acquired the lock. */
+  static void cancelOnTableRemoval(
+      TableProcessStore store, int summaryRetryNumber, Map<String, String> summary) {
+    if (store instanceof DefaultTableProcessStore) {
+      DefaultTableProcessStore current = (DefaultTableProcessStore) store;
+      current.transitionLock.lock();
+      try {
+        cancel(store, current.getRetryNumber() == summaryRetryNumber ? summary : null);
+      } finally {
+        current.transitionLock.unlock();
+      }
+    } else {
+      cancel(store, summary);
+    }
+  }
+
+  private static void cancel(TableProcessStore store, Map<String, String> summary) {
+    store.tryTransitState(
+        ProcessStatus.CANCELED,
+        ProcessEvent.CANCEL_REQUESTED,
+        store.getExternalProcessIdentifier(),
+        "Gracefully Canceled.",
+        store.getProcessParameters(),
+        summary);
   }
 
   /**
@@ -266,25 +302,26 @@ public class DefaultTableProcessStore extends PersistentBase implements TablePro
       org.apache.amoro.process.ProcessEvent processEvent, ProcessStatus newStatus) {
     switch (processEvent) {
       case SUBMIT_REQUESTED:
-        return !terminalRequested
+        return terminalRequest == null
             && (getStatus() == ProcessStatus.UNKNOWN
                 || getStatus() == ProcessStatus.PENDING
                 || getStatus() == ProcessStatus.SUBMITTED
                 || getStatus() == ProcessStatus.RUNNING);
       case COMPLETE_SUCCESS:
-        return !terminalRequested
+        return terminalRequest == null
             && ((getStatus() == ProcessStatus.SUBMITTED
                     || getStatus() == ProcessStatus.RUNNING
                     || getStatus() == ProcessStatus.PENDING)
                 && newStatus == ProcessStatus.SUCCESS);
       case COMPLETE_FAILED:
-        return !terminalRequested
+        return terminalRequest == null
             && ((getStatus() == ProcessStatus.SUBMITTED
                     || getStatus() == ProcessStatus.RUNNING
                     || getStatus() == ProcessStatus.PENDING)
                 && newStatus == ProcessStatus.FAILED);
       case CANCEL_REQUESTED:
-        return (getStatus() == ProcessStatus.UNKNOWN
+        return (getStatus() == ProcessStatus.FAILED
+                || getStatus() == ProcessStatus.UNKNOWN
                 || getStatus() == ProcessStatus.SUBMITTED
                 || getStatus() == ProcessStatus.RUNNING
                 || getStatus() == ProcessStatus.PENDING)
@@ -296,7 +333,7 @@ public class DefaultTableProcessStore extends PersistentBase implements TablePro
                 || getStatus() == ProcessStatus.PENDING)
             && newStatus == ProcessStatus.KILLED;
       case RETRY_REQUESTED:
-        return !terminalRequested
+        return terminalRequest == null
             && (getStatus() == ProcessStatus.FAILED && newStatus == ProcessStatus.PENDING);
       default:
         return false;
@@ -324,11 +361,6 @@ public class DefaultTableProcessStore extends PersistentBase implements TablePro
     transitionLock.lock();
     try {
       int priority = processEvent.getPriority();
-      if (priority >= ProcessEvent.KILL_REQUESTED.getPriority()) {
-        highestPriority.updateAndGet(curr -> Math.max(curr, priority));
-        terminalRequested = true;
-      }
-
       ProcessStatus currentStatus = getStatus();
       if (isTerminal(currentStatus)) {
         LOG.warn(
@@ -361,11 +393,18 @@ public class DefaultTableProcessStore extends PersistentBase implements TablePro
         return false;
       }
 
+      // Once accepted, table removal must stop local retries even if the write fails.
+      // Rejected requests must not block a subsequent valid transition.
+      if (priority >= ProcessEvent.KILL_REQUESTED.getPriority()) {
+        highestPriority.updateAndGet(curr -> Math.max(curr, priority));
+        terminalRequest = processEvent;
+      }
+
       switch (processEvent) {
         case SUBMIT_REQUESTED:
-          if (isTerminal(newStatus)) {
-            // Process completed before we could record SUBMITTED status.
-            // Save summary now — COMPLETE_SUCCESS will be rejected by validTransition.
+          if (isTerminal(newStatus) || newStatus == ProcessStatus.FAILED) {
+            // The first poll can already report a completed attempt. A later completion event
+            // cannot update that result, even when the failed attempt is eligible for retry.
             begin()
                 .updateTableProcessStatus(newStatus)
                 .updateExternalProcessIdentifier(externalProcessIdentifier)
@@ -382,7 +421,9 @@ public class DefaultTableProcessStore extends PersistentBase implements TablePro
           updateTableProcessStatus(newStatus, reason, summary);
           break;
         case CANCEL_REQUESTED:
-          updateTableProcessStatus(newStatus, reason, summary);
+          // An already recorded failure takes precedence over an in-flight progress update.
+          updateTableProcessStatus(
+              newStatus, reason, currentStatus == ProcessStatus.FAILED ? null : summary);
           break;
         case KILL_REQUESTED:
           updateTableProcessStatus(newStatus, reason, summary);
