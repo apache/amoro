@@ -57,6 +57,8 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -69,6 +71,11 @@ class TestIcebergTableMaintainer {
       new Schema(
           Types.NestedField.required(1, "id", Types.IntegerType.get()),
           Types.NestedField.required(2, "ts", Types.LongType.get()));
+
+  private static final Schema STRING_TIME_SCHEMA =
+      new Schema(
+          Types.NestedField.required(1, "id", Types.IntegerType.get()),
+          Types.NestedField.required(2, "event_time", Types.StringType.get()));
 
   @TempDir private Path tempDir;
 
@@ -129,10 +136,46 @@ class TestIcebergTableMaintainer {
     assertEquals(Collections.singletonList(1), readIds(table));
   }
 
+  @Test
+  void testFileLevelExpirationWithStringValuesLongerThanTruncatedBounds() throws IOException {
+    // Iceberg's default metrics mode truncate(16) shortens these 19 character values in the
+    // upper bounds, so the bounds no longer match the pattern.
+    Table table = createTable(STRING_TIME_SCHEMA);
+    appendDataFile(
+        table,
+        STRING_TIME_SCHEMA,
+        stringTimeRecord(1, "2022-01-02 09:00:00"),
+        stringTimeRecord(2, "2022-01-02 10:00:00"));
+    appendDataFile(
+        table,
+        STRING_TIME_SCHEMA,
+        stringTimeRecord(3, "2022-01-02 10:00:00"),
+        stringTimeRecord(4, "2022-01-02 11:30:00"));
+
+    DataExpirationConfig config =
+        new DataExpirationConfig()
+            .setExpirationField("event_time")
+            .setExpirationLevel(DataExpirationConfig.ExpireLevel.FILE)
+            .setRetentionTime(0L)
+            .setDateTimePattern("yyyy-MM-dd HH:mm:ss")
+            .setNumberDateFormat("TIMESTAMP_MS");
+    Instant boundary =
+        LocalDateTime.of(2022, 1, 2, 11, 0).atZone(ZoneId.systemDefault()).toInstant();
+    newMaintainer(table).expireDataFrom(config, boundary);
+    table.refresh();
+
+    // Only the file whose rows are all older than the boundary is removed.
+    assertEquals(Arrays.asList(3, 4), readIds(table));
+  }
+
   private Table createTable() {
+    return createTable(SCHEMA);
+  }
+
+  private Table createTable(Schema schema) {
     return new HadoopTables(new Configuration())
         .create(
-            SCHEMA,
+            schema,
             PartitionSpec.unpartitioned(),
             Collections.singletonMap(TableProperties.FORMAT_VERSION, "2"),
             tempDir.resolve("table").toString());
@@ -142,6 +185,13 @@ class TestIcebergTableMaintainer {
     Record record = GenericRecord.create(SCHEMA);
     record.setField("id", id);
     record.setField("ts", ts);
+    return record;
+  }
+
+  private static Record stringTimeRecord(int id, String eventTime) {
+    Record record = GenericRecord.create(STRING_TIME_SCHEMA);
+    record.setField("id", id);
+    record.setField("event_time", eventTime);
     return record;
   }
 
@@ -155,14 +205,24 @@ class TestIcebergTableMaintainer {
   }
 
   private static DataFile appendDataFile(Table table, Record... records) throws IOException {
-    DataFile dataFile = writeDataFile(table, records);
+    return appendDataFile(table, SCHEMA, records);
+  }
+
+  private static DataFile appendDataFile(Table table, Schema schema, Record... records)
+      throws IOException {
+    DataFile dataFile = writeDataFile(table, schema, records);
     table.newAppend().appendFile(dataFile).commit();
     return dataFile;
   }
 
   private static DataFile writeDataFile(Table table, Record... records) throws IOException {
+    return writeDataFile(table, SCHEMA, records);
+  }
+
+  private static DataFile writeDataFile(Table table, Schema schema, Record... records)
+      throws IOException {
     DataWriter<Record> writer =
-        new GenericAppenderFactory(SCHEMA)
+        new GenericAppenderFactory(schema)
             .newDataWriter(newOutputFile(table), FileFormat.PARQUET, null);
     try (DataWriter<Record> closeable = writer) {
       closeable.write(Arrays.asList(records));
@@ -189,12 +249,15 @@ class TestIcebergTableMaintainer {
             .setRetentionTime(0L)
             .setDateTimePattern("yyyy-MM-dd")
             .setNumberDateFormat("TIMESTAMP_MS");
-    new IcebergTableMaintainer(
-            table,
-            TableIdentifier.of("test_catalog", "test_database", "test_table"),
-            mock(TableMaintainerContext.class))
-        .expireDataFrom(config, Instant.ofEpochMilli(timestampMillis));
+    newMaintainer(table).expireDataFrom(config, Instant.ofEpochMilli(timestampMillis));
     table.refresh();
+  }
+
+  private static IcebergTableMaintainer newMaintainer(Table table) {
+    return new IcebergTableMaintainer(
+        table,
+        TableIdentifier.of("test_catalog", "test_database", "test_table"),
+        mock(TableMaintainerContext.class));
   }
 
   private static List<Integer> readIds(Table table) throws IOException {
