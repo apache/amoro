@@ -726,7 +726,7 @@ The process plugin configuration contains both <strong>process-factories.yaml</s
 </li>
 <li>
 <p><strong>Table properties and format eligibility</strong>
-Individual tables can enable or disable cleanup actions using table properties. For example:</p>
+The <code>iceberg</code> factory checks the following table properties for Iceberg, Mixed-Iceberg, and Mixed-Hive tables.</p>
 <ul>
 <li><code>table-expire.enabled</code> (default <code>true</code>)</li>
 <li><code>clean-orphan-file.enabled</code> (default <code>false</code>)</li>
@@ -734,8 +734,9 @@ Individual tables can enable or disable cleanup actions using table properties. 
 <li><code>data-expire.enabled</code> (default <code>false</code>)</li>
 <li><code>tag.auto-create.enabled</code> (default <code>false</code>)</li>
 </ul>
-<p>The <code>gc.enabled</code> property (default <code>true</code>) gates snapshot expiration, orphan file cleaning, dangling delete file cleaning, and data expiration. For data expiration, the table must also define a valid expiration field and a positive retention time.</p>
+<p>For these formats, <code>gc.enabled</code> (default <code>true</code>) gates snapshot expiration, orphan file cleaning, dangling delete file cleaning, and data expiration. For data expiration, the table must also define a valid expiration field and a positive retention time.</p>
 <p>Format restrictions apply: <code>auto-create-tags</code> is only available for <code>ICEBERG</code> tables; <code>sync-hive-tables</code> is only available for <code>MIXED_HIVE</code> tables.</p>
+<p><a href="../paimon-format/#snapshot-expiration">Paimon snapshot expiration</a> uses the <code>paimon</code> factory, which is disabled by default. Once you enable it and configure the expiration interval, AMS expires snapshots for eligible tables with <code>write-only=true</code>. The table property <code>amoro.expire-snapshots.enabled</code> defaults to <code>true</code>. Set it to <code>false</code> to exclude a table.</p>
 </li>
 </ol>
 <p>A table is eligible for an action only when all relevant checks pass. Even then, an interval defines when the action is <em>scheduled</em>, not a guarantee that it runs at that exact moment.</p>

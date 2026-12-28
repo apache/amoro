@@ -732,11 +732,11 @@
 			</tr>
 	</tbody>
 </table>
-<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-yaml" data-lang="yaml"><span style="display:flex;"><span><span style="color:#f92672">containers</span>:
-</span></span><span style="display:flex;"><span>  - <span style="color:#f92672">name</span>: <span style="color:#ae81ff">localContainer</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">container-impl</span>: <span style="color:#ae81ff">org.apache.amoro.server.manager.LocalOptimizerContainer</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">properties</span>:
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">export.JAVA_HOME</span>: <span style="color:#e6db74">&#34;/opt/java&#34;</span>   <span style="color:#75715e"># JDK environment</span>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-yaml" data-lang="yaml"><span style="display:flex"><span><span style="color:#f92672">containers</span>:
+</span></span><span style="display:flex"><span>  - <span style="color:#f92672">name</span>: <span style="color:#ae81ff">localContainer</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">container-impl</span>: <span style="color:#ae81ff">org.apache.amoro.server.manager.LocalOptimizerContainer</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">properties</span>:
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">export.JAVA_HOME</span>: <span style="color:#e6db74">&#34;/opt/java&#34;</span>   <span style="color:#75715e"># JDK environment</span>
 </span></span></code></pre></div><p>The format for optimizing URI is <code>thrift://{host}:{port}?parameter1=value2&amp;parameter2=value2</code>.
 The supported parameters include:</p>
 <table>
@@ -770,12 +770,7 @@ The supported parameters include:</p>
 			</tr>
 			<tr>
 					<td>maxMessageSize</td>
-					<td>104856600 (100MB)</td>
-					<td>Max message size when communicating with the server</td>
-			</tr>
-			<tr>
-					<td>maxMessageSize</td>
-					<td>104856600 (100MB)</td>
+					<td>104857600 (100MB)</td>
 					<td>Max message size when communicating with the server</td>
 			</tr>
 			<tr>
@@ -807,9 +802,9 @@ with container-impl as <code>org.apache.amoro.server.manager.KubernetesOptimizer
 	<tbody>
 			<tr>
 					<td>kube-config-path</td>
-					<td>true</td>
+					<td>false</td>
 					<td>N/A</td>
-					<td>Kubernetes config location</td>
+					<td>Kubernetes config location. If not set, the default configuration of the Kubernetes client is used</td>
 			</tr>
 			<tr>
 					<td>image</td>
@@ -819,9 +814,9 @@ with container-impl as <code>org.apache.amoro.server.manager.KubernetesOptimizer
 			</tr>
 			<tr>
 					<td>pullPolicy</td>
-					<td>false</td>
-					<td>IfNotPresent</td>
-					<td>Specify the imagePullPolicy in the container spec</td>
+					<td>true</td>
+					<td>N/A</td>
+					<td>Specify the imagePullPolicy in the container spec, such as <code>IfNotPresent</code></td>
 			</tr>
 			<tr>
 					<td>namespace</td>
@@ -855,13 +850,13 @@ with container-impl as <code>org.apache.amoro.server.manager.KubernetesOptimizer
 			</tr>
 	</tbody>
 </table>
-<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-yaml" data-lang="yaml"><span style="display:flex;"><span><span style="color:#f92672">containers</span>:
-</span></span><span style="display:flex;"><span>  - <span style="color:#f92672">name</span>: <span style="color:#ae81ff">KubernetesContainer</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">container-impl</span>: <span style="color:#ae81ff">org.apache.amoro.server.manager.KubernetesOptimizerContainer</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">properties</span>:
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">kube-config-path</span>: <span style="color:#ae81ff">~/.kube/config</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">image</span>: <span style="color:#ae81ff">apache/amoro:{version}</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">pullPolicy</span>: <span style="color:#ae81ff">IfNotPresent</span>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-yaml" data-lang="yaml"><span style="display:flex"><span><span style="color:#f92672">containers</span>:
+</span></span><span style="display:flex"><span>  - <span style="color:#f92672">name</span>: <span style="color:#ae81ff">KubernetesContainer</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">container-impl</span>: <span style="color:#ae81ff">org.apache.amoro.server.manager.KubernetesOptimizerContainer</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">properties</span>:
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">kube-config-path</span>: <span style="color:#ae81ff">~/.kube/config</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">image</span>: <span style="color:#ae81ff">apache/amoro:{version}</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">pullPolicy</span>: <span style="color:#ae81ff">IfNotPresent</span>
 </span></span></code></pre></div><h3 id="flink-container">Flink container</h3>
 <p>Flink container is a way to start Optimizer through Flink jobs. With Flink, you can easily deploy Optimizer
 on yarn clusters or kubernetes clusters to support large-scale data scenarios. To use flink container,
@@ -885,7 +880,7 @@ you need to add a new container configuration. with container-impl as <code>org.
 			</tr>
 			<tr>
 					<td>target</td>
-					<td>true</td>
+					<td>false</td>
 					<td>yarn-per-job</td>
 					<td>flink job deployed target, available values <code>yarn-per-job</code>, <code>yarn-application</code>, <code>kubernetes-application</code>, <code>session</code></td>
 			</tr>
@@ -954,43 +949,43 @@ you need to add a new container configuration. with container-impl as <code>org.
 </ul>
 </div>
 <p>An example for yarn-per-job mode:</p>
-<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-yaml" data-lang="yaml"><span style="display:flex;"><span><span style="color:#f92672">containers</span>:
-</span></span><span style="display:flex;"><span>  - <span style="color:#f92672">name</span>: <span style="color:#ae81ff">flinkContainer</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">container-impl</span>: <span style="color:#ae81ff">org.apache.amoro.server.manager.FlinkOptimizerContainer</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">properties</span>:
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">flink-home</span>: <span style="color:#ae81ff">/opt/flink/                                        </span> <span style="color:#75715e">#flink install home</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">export.HADOOP_CONF_DIR</span>: <span style="color:#ae81ff">/etc/hadoop/conf/                      </span> <span style="color:#75715e">#hadoop config dir</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">export.HADOOP_USER_NAME</span>: <span style="color:#ae81ff">hadoop                                </span> <span style="color:#75715e">#hadoop user submit on yarn</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">export.JVM_ARGS</span>: -<span style="color:#ae81ff">Djava.security.krb5.conf=/opt/krb5.conf      </span> <span style="color:#75715e">#flink launch jvm args, like kerberos config when ues kerberos</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">export.FLINK_CONF_DIR</span>: <span style="color:#ae81ff">/etc/hadoop/conf/                       </span> <span style="color:#75715e">#flink config dir</span>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-yaml" data-lang="yaml"><span style="display:flex"><span><span style="color:#f92672">containers</span>:
+</span></span><span style="display:flex"><span>  - <span style="color:#f92672">name</span>: <span style="color:#ae81ff">flinkContainer</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">container-impl</span>: <span style="color:#ae81ff">org.apache.amoro.server.manager.FlinkOptimizerContainer</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">properties</span>:
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">flink-home</span>: <span style="color:#ae81ff">/opt/flink/                                        </span> <span style="color:#75715e">#flink install home</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">export.HADOOP_CONF_DIR</span>: <span style="color:#ae81ff">/etc/hadoop/conf/                      </span> <span style="color:#75715e">#hadoop config dir</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">export.HADOOP_USER_NAME</span>: <span style="color:#ae81ff">hadoop                                </span> <span style="color:#75715e">#hadoop user submit on yarn</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">export.JVM_ARGS</span>: <span style="color:#ae81ff">-Djava.security.krb5.conf=/opt/krb5.conf      </span> <span style="color:#75715e">#flink launch jvm args, like kerberos config when ues kerberos</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">export.FLINK_CONF_DIR</span>: <span style="color:#ae81ff">/etc/hadoop/conf/                       </span> <span style="color:#75715e">#flink config dir</span>
 </span></span></code></pre></div><p>An example for kubernetes-application mode:</p>
-<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-yaml" data-lang="yaml"><span style="display:flex;"><span><span style="color:#f92672">containers</span>:
-</span></span><span style="display:flex;"><span>  - <span style="color:#f92672">name</span>: <span style="color:#ae81ff">flinkContainer</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">container-impl</span>: <span style="color:#ae81ff">org.apache.amoro.server.manager.FlinkOptimizerContainer</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">properties</span>:
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">flink-home</span>: <span style="color:#ae81ff">/opt/flink/                                                       </span> <span style="color:#75715e"># Flink install home</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">target</span>: <span style="color:#ae81ff">kubernetes-application                                                </span> <span style="color:#75715e"># Flink run as native kubernetes</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">pullPolicy</span>: <span style="color:#ae81ff">IfNotPresent                                                      </span> <span style="color:#75715e"># Specify the imagePullPolicy in the container spec  </span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">job-uri</span>: <span style="color:#e6db74">&#34;local:///opt/flink/usrlib/optimizer-job.jar&#34;</span>                         <span style="color:#75715e"># Optimizer job main jar for kubernetes application</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">ams-optimizing-uri</span>: <span style="color:#ae81ff">thrift://ams.amoro.service.local:1261                     </span> <span style="color:#75715e"># AMS optimizing uri </span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">export.FLINK_CONF_DIR</span>: <span style="color:#ae81ff">/opt/flink/conf/                                       </span> <span style="color:#75715e"># Flink config dir</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">flink-conf.kubernetes.container.image</span>: <span style="color:#e6db74">&#34;apache/amoro-flink-optimizer:{version}&#34;</span>   <span style="color:#75715e"># Optimizer image ref</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">flink-conf.kubernetes.service-account</span>: <span style="color:#ae81ff">flink                                  </span> <span style="color:#75715e"># Service account that is used within kubernetes cluster.</span>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-yaml" data-lang="yaml"><span style="display:flex"><span><span style="color:#f92672">containers</span>:
+</span></span><span style="display:flex"><span>  - <span style="color:#f92672">name</span>: <span style="color:#ae81ff">flinkContainer</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">container-impl</span>: <span style="color:#ae81ff">org.apache.amoro.server.manager.FlinkOptimizerContainer</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">properties</span>:
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">flink-home</span>: <span style="color:#ae81ff">/opt/flink/                                                       </span> <span style="color:#75715e"># Flink install home</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">target</span>: <span style="color:#ae81ff">kubernetes-application                                                </span> <span style="color:#75715e"># Flink run as native kubernetes</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">pullPolicy</span>: <span style="color:#ae81ff">IfNotPresent                                                      </span> <span style="color:#75715e"># Specify the imagePullPolicy in the container spec  </span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">job-uri</span>: <span style="color:#e6db74">&#34;local:///opt/flink/usrlib/optimizer-job.jar&#34;</span>                         <span style="color:#75715e"># Optimizer job main jar for kubernetes application</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">ams-optimizing-uri</span>: <span style="color:#ae81ff">thrift://ams.amoro.service.local:1261                     </span> <span style="color:#75715e"># AMS optimizing uri </span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">export.FLINK_CONF_DIR</span>: <span style="color:#ae81ff">/opt/flink/conf/                                       </span> <span style="color:#75715e"># Flink config dir</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">flink-conf.kubernetes.container.image</span>: <span style="color:#e6db74">&#34;apache/amoro-flink-optimizer:{version}&#34;</span>   <span style="color:#75715e"># Optimizer image ref</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">flink-conf.kubernetes.service-account</span>: <span style="color:#ae81ff">flink                                  </span> <span style="color:#75715e"># Service account that is used within kubernetes cluster.</span>
 </span></span></code></pre></div><p>An example for flink session mode:</p>
-<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-yaml" data-lang="yaml"><span style="display:flex;"><span><span style="color:#f92672">containers</span>:
-</span></span><span style="display:flex;"><span>  - <span style="color:#f92672">name</span>: <span style="color:#ae81ff">flinkContainer</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">container-impl</span>: <span style="color:#ae81ff">org.apache.amoro.server.manager.FlinkOptimizerContainer</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">properties</span>:
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">target</span>: <span style="color:#ae81ff">session                                                               </span> <span style="color:#75715e"># Flink run in session cluster</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">job-uri</span>: <span style="color:#e6db74">&#34;local:///opt/flink/usrlib/optimizer-job.jar&#34;</span>                         <span style="color:#75715e"># Optimizer job main jar</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">ams-optimizing-uri</span>: <span style="color:#ae81ff">thrift://ams.amoro.service.local:1261                     </span> <span style="color:#75715e"># AMS optimizing uri </span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">export.FLINK_CONF_DIR</span>: <span style="color:#ae81ff">/opt/flink/conf/                                       </span> <span style="color:#75715e"># Flink config dir, flink-conf.yaml should e in this dir, contains the rest connection parameters of the session cluster</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">flink-conf.high-availability</span>: <span style="color:#ae81ff">zookeeper                                       </span> <span style="color:#75715e"># Flink high availability mode, reference: https://nightlies.apache.org/flink/flink-docs-release-1.18/docs/deployment/config/#high-availability</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">flink-conf.high-availability.zookeeper.quorum</span>: <span style="color:#ae81ff">xxx:2181</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">flink-conf.high-availability.zookeeper.path.root</span>: <span style="color:#ae81ff">/flink</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">flink-conf.high-availability.cluster-id</span>: <span style="color:#ae81ff">amoro-optimizer-cluster</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">flink-conf.high-availability.storageDir</span>: <span style="color:#ae81ff">hdfs://xxx/xxx/xxx</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">flink-conf.rest.address</span>: <span style="color:#ae81ff">localhost:8081                                       </span> <span style="color:#75715e"># If the session cluster is not high availability mode, please configure the restaddress of jobmanager</span>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-yaml" data-lang="yaml"><span style="display:flex"><span><span style="color:#f92672">containers</span>:
+</span></span><span style="display:flex"><span>  - <span style="color:#f92672">name</span>: <span style="color:#ae81ff">flinkContainer</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">container-impl</span>: <span style="color:#ae81ff">org.apache.amoro.server.manager.FlinkOptimizerContainer</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">properties</span>:
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">target</span>: <span style="color:#ae81ff">session                                                               </span> <span style="color:#75715e"># Flink run in session cluster</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">job-uri</span>: <span style="color:#e6db74">&#34;local:///opt/flink/usrlib/optimizer-job.jar&#34;</span>                         <span style="color:#75715e"># Optimizer job main jar</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">ams-optimizing-uri</span>: <span style="color:#ae81ff">thrift://ams.amoro.service.local:1261                     </span> <span style="color:#75715e"># AMS optimizing uri </span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">export.FLINK_CONF_DIR</span>: <span style="color:#ae81ff">/opt/flink/conf/                                       </span> <span style="color:#75715e"># Flink config dir, flink-conf.yaml should e in this dir, contains the rest connection parameters of the session cluster</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">flink-conf.high-availability</span>: <span style="color:#ae81ff">zookeeper                                       </span> <span style="color:#75715e"># Flink high availability mode, reference: https://nightlies.apache.org/flink/flink-docs-release-1.18/docs/deployment/config/#high-availability</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">flink-conf.high-availability.zookeeper.quorum</span>: <span style="color:#ae81ff">xxx:2181</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">flink-conf.high-availability.zookeeper.path.root</span>: <span style="color:#ae81ff">/flink</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">flink-conf.high-availability.cluster-id</span>: <span style="color:#ae81ff">amoro-optimizer-cluster</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">flink-conf.high-availability.storageDir</span>: <span style="color:#ae81ff">hdfs://xxx/xxx/xxx</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">flink-conf.rest.address</span>: <span style="color:#ae81ff">localhost:8081                                       </span> <span style="color:#75715e"># If the session cluster is not high availability mode, please configure the restaddress of jobmanager</span>
 </span></span></code></pre></div><h3 id="spark-container">Spark container</h3>
 <p>Spark container is another way to start Optimizer through Spark jobs. With Spark, you can easily deploy Optimizer
 on yarn clusters or kubernetes clusters to support large-scale data scenarios. To use spark container,
@@ -1014,13 +1009,13 @@ you need to add a new container configuration. with container-impl as <code>org.
 			</tr>
 			<tr>
 					<td>master</td>
-					<td>true</td>
+					<td>false</td>
 					<td>yarn</td>
 					<td>The cluster manager to connect to, available values <code>yarn</code>, <code>k8s://HOST:PORT</code></td>
 			</tr>
 			<tr>
 					<td>deploy-mode</td>
-					<td>true</td>
+					<td>false</td>
 					<td>client</td>
 					<td>Spark job deploy mode, available values <code>client</code>, <code>cluster</code></td>
 			</tr>
@@ -1076,7 +1071,7 @@ you need to add a new container configuration. with container-impl as <code>org.
 					<td>spark-conf.&lt;key&gt;</td>
 					<td>false</td>
 					<td>N/A</td>
-					<td><a href="https://spark.apache.org/docs/latest/configuration.html">Spark Configuration Options</a> will be passed to cli by <code>-conf key=value</code>,</td>
+					<td><a href="https://spark.apache.org/docs/latest/configuration.html">Spark Configuration Options</a> will be passed to cli by <code>--conf key=value</code>,</td>
 			</tr>
 	</tbody>
 </table>
@@ -1100,37 +1095,37 @@ container properties. Amoro omits <code>--proxy-user</code> and unsets <code>HAD
 for <code>spark-submit</code>, even if AMS inherited it. Hadoop then uses its normal login
 rules. For Kerberos, the submitter still needs valid credentials for the target cluster.</p>
 <p>An example for yarn client mode:</p>
-<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-yaml" data-lang="yaml"><span style="display:flex;"><span><span style="color:#f92672">containers</span>:
-</span></span><span style="display:flex;"><span>  - <span style="color:#f92672">name</span>: <span style="color:#ae81ff">sparkContainer</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">container-impl</span>: <span style="color:#ae81ff">org.apache.amoro.server.manager.SparkOptimizerContainer</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">properties</span>:
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">spark-home</span>: <span style="color:#ae81ff">/opt/spark/                                        </span> <span style="color:#75715e"># Spark install home</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">master</span>: <span style="color:#ae81ff">yarn                                                   </span> <span style="color:#75715e"># The k8s cluster manager to connect to</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">deploy-mode</span>: <span style="color:#ae81ff">client                                            </span> <span style="color:#75715e"># Spark run as client mode </span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">export.HADOOP_CONF_DIR</span>: <span style="color:#ae81ff">/etc/hadoop/conf/                      </span> <span style="color:#75715e"># Hadoop config dir</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">export.HADOOP_USER_NAME</span>: <span style="color:#ae81ff">hadoop                                </span> <span style="color:#75715e"># Hadoop user submits on yarn</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">export.JVM_ARGS</span>: -<span style="color:#ae81ff">Djava.security.krb5.conf=/opt/krb5.conf      </span> <span style="color:#75715e"># Spark launch jvm args, like kerberos config when ues kerberos</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">export.SPARK_CONF_DIR</span>: <span style="color:#ae81ff">/etc/hadoop/conf/                       </span> <span style="color:#75715e"># Spark config dir</span>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-yaml" data-lang="yaml"><span style="display:flex"><span><span style="color:#f92672">containers</span>:
+</span></span><span style="display:flex"><span>  - <span style="color:#f92672">name</span>: <span style="color:#ae81ff">sparkContainer</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">container-impl</span>: <span style="color:#ae81ff">org.apache.amoro.server.manager.SparkOptimizerContainer</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">properties</span>:
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">spark-home</span>: <span style="color:#ae81ff">/opt/spark/                                        </span> <span style="color:#75715e"># Spark install home</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">master</span>: <span style="color:#ae81ff">yarn                                                   </span> <span style="color:#75715e"># The k8s cluster manager to connect to</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">deploy-mode</span>: <span style="color:#ae81ff">client                                            </span> <span style="color:#75715e"># Spark run as client mode </span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">export.HADOOP_CONF_DIR</span>: <span style="color:#ae81ff">/etc/hadoop/conf/                      </span> <span style="color:#75715e"># Hadoop config dir</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">export.HADOOP_USER_NAME</span>: <span style="color:#ae81ff">hadoop                                </span> <span style="color:#75715e"># Hadoop user submits on yarn</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">export.JVM_ARGS</span>: <span style="color:#ae81ff">-Djava.security.krb5.conf=/opt/krb5.conf      </span> <span style="color:#75715e"># Spark launch jvm args, like kerberos config when ues kerberos</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">export.SPARK_CONF_DIR</span>: <span style="color:#ae81ff">/etc/hadoop/conf/                       </span> <span style="color:#75715e"># Spark config dir</span>
 </span></span></code></pre></div><p>An example for kubernetes cluster mode:</p>
-<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-yaml" data-lang="yaml"><span style="display:flex;"><span><span style="color:#f92672">containers</span>:
-</span></span><span style="display:flex;"><span>  - <span style="color:#f92672">name</span>: <span style="color:#ae81ff">sparkContainer</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">container-impl</span>: <span style="color:#ae81ff">org.apache.amoro.server.manager.SparkOptimizerContainer</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">properties</span>:
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">spark-home</span>: <span style="color:#ae81ff">/opt/spark/                                                                </span> <span style="color:#75715e"># Spark install home</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">master</span>: <span style="color:#ae81ff">k8s://https://&lt;k8s-apiserver-host&gt;:&lt;k8s-apiserver-port&gt;                        </span> <span style="color:#75715e"># The k8s cluster manager to connect to</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">deploy-mode</span>: <span style="color:#ae81ff">cluster                                                                   </span> <span style="color:#75715e"># Spark deploy mode, client or cluster</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">pullPolicy</span>: <span style="color:#ae81ff">IfNotPresent                                                               </span> <span style="color:#75715e"># Specify the imagePullPolicy in the container spec </span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">job-uri</span>: <span style="color:#e6db74">&#34;local:///opt/spark/usrlib/optimizer-job.jar&#34;</span>                                  <span style="color:#75715e"># Optimizer job main jar for kubernetes application</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">ams-optimizing-uri</span>: <span style="color:#ae81ff">thrift://ams.amoro.service.local:1261                              </span> <span style="color:#75715e"># AMS optimizing uri </span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">export.HADOOP_USER_NAME</span>: <span style="color:#ae81ff">hadoop                                                        </span> <span style="color:#75715e"># Hadoop user submits on yarn</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">export.HADOOP_CONF_DIR</span>: <span style="color:#ae81ff">/etc/hadoop/conf/                                              </span> <span style="color:#75715e"># Hadoop config dir</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">export.SPARK_CONF_DIR</span>: <span style="color:#ae81ff">/opt/spark/conf/                                                </span> <span style="color:#75715e"># Spark config dir</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">spark-conf.spark.kubernetes.container.image</span>: <span style="color:#e6db74">&#34;apache/amoro-spark-optimizer:{version}&#34;</span>   <span style="color:#75715e"># Optimizer image ref</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">spark-conf.spark.dynamicAllocation.enabled</span>: <span style="color:#e6db74">&#34;true&#34;</span>                                      <span style="color:#75715e"># Enabling DRA feature can make full use of computing resources</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">spark-conf.spark.shuffle.service.enabled</span>: <span style="color:#e6db74">&#34;false&#34;</span>                                       <span style="color:#75715e"># If spark DRA is used on kubernetes, we should set it false</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">spark-conf.spark.dynamicAllocation.shuffleTracking.enabled</span>: <span style="color:#e6db74">&#34;true&#34;</span>                      <span style="color:#75715e"># Enables shuffle file tracking for executors, which allows dynamic allocation without the need for an ESS</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">spark-conf.spark.kubernetes.namespace</span>: <span style="color:#ae81ff">&lt;spark-namespace&gt;                               </span> <span style="color:#75715e"># Namespace that is used within kubernetes cluster</span>
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">spark-conf.spark.kubernetes.authenticate.driver.serviceAccountName</span>: <span style="color:#ae81ff">&lt;spark-sa&gt;         </span> <span style="color:#75715e"># Service account that is used within kubernetes cluster</span>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-yaml" data-lang="yaml"><span style="display:flex"><span><span style="color:#f92672">containers</span>:
+</span></span><span style="display:flex"><span>  - <span style="color:#f92672">name</span>: <span style="color:#ae81ff">sparkContainer</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">container-impl</span>: <span style="color:#ae81ff">org.apache.amoro.server.manager.SparkOptimizerContainer</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">properties</span>:
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">spark-home</span>: <span style="color:#ae81ff">/opt/spark/                                                                </span> <span style="color:#75715e"># Spark install home</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">master</span>: <span style="color:#ae81ff">k8s://https://&lt;k8s-apiserver-host&gt;:&lt;k8s-apiserver-port&gt;                        </span> <span style="color:#75715e"># The k8s cluster manager to connect to</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">deploy-mode</span>: <span style="color:#ae81ff">cluster                                                                   </span> <span style="color:#75715e"># Spark deploy mode, client or cluster</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">pullPolicy</span>: <span style="color:#ae81ff">IfNotPresent                                                               </span> <span style="color:#75715e"># Specify the imagePullPolicy in the container spec </span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">job-uri</span>: <span style="color:#e6db74">&#34;local:///opt/spark/usrlib/optimizer-job.jar&#34;</span>                                  <span style="color:#75715e"># Optimizer job main jar for kubernetes application</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">ams-optimizing-uri</span>: <span style="color:#ae81ff">thrift://ams.amoro.service.local:1261                              </span> <span style="color:#75715e"># AMS optimizing uri </span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">export.HADOOP_USER_NAME</span>: <span style="color:#ae81ff">hadoop                                                        </span> <span style="color:#75715e"># Hadoop user submits on yarn</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">export.HADOOP_CONF_DIR</span>: <span style="color:#ae81ff">/etc/hadoop/conf/                                              </span> <span style="color:#75715e"># Hadoop config dir</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">export.SPARK_CONF_DIR</span>: <span style="color:#ae81ff">/opt/spark/conf/                                                </span> <span style="color:#75715e"># Spark config dir</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">spark-conf.spark.kubernetes.container.image</span>: <span style="color:#e6db74">&#34;apache/amoro-spark-optimizer:{version}&#34;</span>   <span style="color:#75715e"># Optimizer image ref</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">spark-conf.spark.dynamicAllocation.enabled</span>: <span style="color:#e6db74">&#34;true&#34;</span>                                      <span style="color:#75715e"># Enabling DRA feature can make full use of computing resources</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">spark-conf.spark.shuffle.service.enabled</span>: <span style="color:#e6db74">&#34;false&#34;</span>                                       <span style="color:#75715e"># If spark DRA is used on kubernetes, we should set it false</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">spark-conf.spark.dynamicAllocation.shuffleTracking.enabled</span>: <span style="color:#e6db74">&#34;true&#34;</span>                      <span style="color:#75715e"># Enables shuffle file tracking for executors, which allows dynamic allocation without the need for an ESS</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">spark-conf.spark.kubernetes.namespace</span>: <span style="color:#ae81ff">&lt;spark-namespace&gt;                               </span> <span style="color:#75715e"># Namespace that is used within kubernetes cluster</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">spark-conf.spark.kubernetes.authenticate.driver.serviceAccountName</span>: <span style="color:#ae81ff">&lt;spark-sa&gt;         </span> <span style="color:#75715e"># Service account that is used within kubernetes cluster</span>
 </span></span></code></pre></div><h4 id="spark-optimizer-application-name">Spark optimizer application name</h4>
 <p>Set <code>spark-conf.spark.app.name</code> in the Spark container or optimizer group
 to set the Spark application name. A group setting overrides the container setting.
@@ -1306,7 +1301,7 @@ contain several optimizers with the same container implementation to facilitate 
 					<td>Local</td>
 					<td>Yes</td>
 					<td>N/A</td>
-					<td>The max memory of JVM for local optimizer, in MBs.</td>
+					<td>The JVM heap size per optimizer thread for local optimizer, in MBs. The optimizer is started with <code>-Xmx</code> set to this value multiplied by its parallelism.</td>
 			</tr>
 			<tr>
 					<td>flink-conf.&lt;key&gt;</td>
@@ -1346,15 +1341,15 @@ contain several optimizers with the same container implementation to facilitate 
 
 </div>
 <p>An example enabling DRA on a Kubernetes optimizer group, entered in the group&rsquo;s <code>properties</code>:</p>
-<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-yaml" data-lang="yaml"><span style="display:flex;"><span><span style="color:#f92672">dynamic-allocation.enabled</span>: <span style="color:#66d9ef">true</span>                          <span style="color:#75715e"># Turn on dynamic resource allocation</span>
-</span></span><span style="display:flex;"><span><span style="color:#f92672">dynamic-allocation.min-parallelism</span>: <span style="color:#ae81ff">8</span>                      <span style="color:#75715e"># Keep at least 1 optimizer (executor-parallelism=8) running</span>
-</span></span><span style="display:flex;"><span><span style="color:#f92672">dynamic-allocation.max-parallelism</span>: <span style="color:#ae81ff">64</span>                     <span style="color:#75715e"># Scale out to at most 8 optimizers</span>
-</span></span><span style="display:flex;"><span><span style="color:#f92672">dynamic-allocation.executor-parallelism</span>: <span style="color:#ae81ff">8</span>                 <span style="color:#75715e"># Threads per optimizer pod; 4-8 is recommended on Kubernetes</span>
-</span></span><span style="display:flex;"><span><span style="color:#f92672">dynamic-allocation.scheduler-backlog-timeout</span>: <span style="color:#ae81ff">1min         </span> <span style="color:#75715e"># Wait 1 min of sustained backlog before the first scale-out</span>
-</span></span><span style="display:flex;"><span><span style="color:#f92672">dynamic-allocation.sustained-backlog-timeout</span>: <span style="color:#ae81ff">30s          </span> <span style="color:#75715e"># Re-evaluate and scale out every 30s while backlog persists</span>
-</span></span><span style="display:flex;"><span><span style="color:#f92672">dynamic-allocation.executor-idle-timeout</span>: <span style="color:#ae81ff">10min            </span> <span style="color:#75715e"># Consider an optimizer idle after 10 min without tasks</span>
-</span></span><span style="display:flex;"><span><span style="color:#f92672">dynamic-allocation.scale-down-cooldown</span>: <span style="color:#ae81ff">1min                </span> <span style="color:#75715e"># Wait at least 1 min between scale-down removals</span>
-</span></span><span style="display:flex;"><span><span style="color:#f92672">dynamic-allocation.drain-timeout</span>: <span style="color:#ae81ff">15min                     </span> <span style="color:#75715e"># Force-remove a draining optimizer after 15 min</span>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-yaml" data-lang="yaml"><span style="display:flex"><span><span style="color:#f92672">dynamic-allocation.enabled</span>: <span style="color:#66d9ef">true</span>                          <span style="color:#75715e"># Turn on dynamic resource allocation</span>
+</span></span><span style="display:flex"><span><span style="color:#f92672">dynamic-allocation.min-parallelism</span>: <span style="color:#ae81ff">8</span>                      <span style="color:#75715e"># Keep at least 1 optimizer (executor-parallelism=8) running</span>
+</span></span><span style="display:flex"><span><span style="color:#f92672">dynamic-allocation.max-parallelism</span>: <span style="color:#ae81ff">64</span>                     <span style="color:#75715e"># Scale out to at most 8 optimizers</span>
+</span></span><span style="display:flex"><span><span style="color:#f92672">dynamic-allocation.executor-parallelism</span>: <span style="color:#ae81ff">8</span>                 <span style="color:#75715e"># Threads per optimizer pod; 4-8 is recommended on Kubernetes</span>
+</span></span><span style="display:flex"><span><span style="color:#f92672">dynamic-allocation.scheduler-backlog-timeout</span>: <span style="color:#ae81ff">1min         </span> <span style="color:#75715e"># Wait 1 min of sustained backlog before the first scale-out</span>
+</span></span><span style="display:flex"><span><span style="color:#f92672">dynamic-allocation.sustained-backlog-timeout</span>: <span style="color:#ae81ff">30s          </span> <span style="color:#75715e"># Re-evaluate and scale out every 30s while backlog persists</span>
+</span></span><span style="display:flex"><span><span style="color:#f92672">dynamic-allocation.executor-idle-timeout</span>: <span style="color:#ae81ff">10min            </span> <span style="color:#75715e"># Consider an optimizer idle after 10 min without tasks</span>
+</span></span><span style="display:flex"><span><span style="color:#f92672">dynamic-allocation.scale-down-cooldown</span>: <span style="color:#ae81ff">1min                </span> <span style="color:#75715e"># Wait at least 1 min between scale-down removals</span>
+</span></span><span style="display:flex"><span><span style="color:#f92672">dynamic-allocation.drain-timeout</span>: <span style="color:#ae81ff">15min                     </span> <span style="color:#75715e"># Force-remove a draining optimizer after 15 min</span>
 </span></span></code></pre></div><h3 id="edit-optimizer-group">Edit optimizer group</h3>
 <p>With role-based authorization enabled, both <strong>Edit</strong> and <strong>Remove</strong> require the <code>MANAGE_OPTIMIZER</code> privilege.</p>
 <p>Open <strong>Optimizing</strong> in the sidebar and select <strong>Optimizer Groups</strong>. In the group&rsquo;s row, click <strong>Edit</strong>. Set the <strong>Container</strong> or change the key-value entries under <strong>Properties</strong>, then click <strong>OK</strong>. The group name is read-only in this form.</p>
@@ -1379,17 +1374,17 @@ contain several optimizers with the same container implementation to facilitate 
 <p>The screenshots show the English dashboard in <code>1.0.0-SNAPSHOT</code> at commit <code>7e9a5ca</code>.</p>
 <h3 id="deploy-external-optimizer">Deploy external optimizer</h3>
 <p>You can submit optimizer in your own Flink task development platform or local Flink environment with the following configuration. The main parameters include:</p>
-<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-shell" data-lang="shell"><span style="display:flex;"><span>./bin/flink run-application -t yarn-application <span style="color:#ae81ff">\
-</span></span></span><span style="display:flex;"><span> -Djobmanager.memory.process.size<span style="color:#f92672">=</span>1024mb <span style="color:#ae81ff">\
-</span></span></span><span style="display:flex;"><span> -Dtaskmanager.memory.process.size<span style="color:#f92672">=</span>2048mb <span style="color:#ae81ff">\
-</span></span></span><span style="display:flex;"><span> -Dtaskmanager.memory.managed.size<span style="color:#f92672">=</span>32mb <span style="color:#ae81ff">\
-</span></span></span><span style="display:flex;"><span> -Dtaskmanager.memory.network.max<span style="color:#f92672">=</span>32mb <span style="color:#ae81ff">\
-</span></span></span><span style="display:flex;"><span> -Dtaskmanager.memory.network.min<span style="color:#f92672">=</span>32mb <span style="color:#ae81ff">\
-</span></span></span><span style="display:flex;"><span> -c org.apache.amoro.optimizer.flink.FlinkOptimizer <span style="color:#ae81ff">\
-</span></span></span><span style="display:flex;"><span> <span style="color:#e6db74">${</span>AMORO_HOME<span style="color:#e6db74">}</span>/plugin/optimizer/flink/optimizer-job.jar <span style="color:#ae81ff">\
-</span></span></span><span style="display:flex;"><span> -a thrift://127.0.0.1:1261 <span style="color:#ae81ff">\
-</span></span></span><span style="display:flex;"><span> -g flinkGroup <span style="color:#ae81ff">\
-</span></span></span><span style="display:flex;"><span> -p <span style="color:#ae81ff">1</span>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-shell" data-lang="shell"><span style="display:flex"><span>./bin/flink run-application -t yarn-application <span style="color:#ae81ff">\
+</span></span></span><span style="display:flex"><span> -Djobmanager.memory.process.size<span style="color:#f92672">=</span>1024mb <span style="color:#ae81ff">\
+</span></span></span><span style="display:flex"><span> -Dtaskmanager.memory.process.size<span style="color:#f92672">=</span>2048mb <span style="color:#ae81ff">\
+</span></span></span><span style="display:flex"><span> -Dtaskmanager.memory.managed.size<span style="color:#f92672">=</span>32mb <span style="color:#ae81ff">\
+</span></span></span><span style="display:flex"><span> -Dtaskmanager.memory.network.max<span style="color:#f92672">=</span>32mb <span style="color:#ae81ff">\
+</span></span></span><span style="display:flex"><span> -Dtaskmanager.memory.network.min<span style="color:#f92672">=</span>32mb <span style="color:#ae81ff">\
+</span></span></span><span style="display:flex"><span> -c org.apache.amoro.optimizer.flink.FlinkOptimizer <span style="color:#ae81ff">\
+</span></span></span><span style="display:flex"><span> <span style="color:#e6db74">${</span>AMORO_HOME<span style="color:#e6db74">}</span>/plugin/optimizer/flink/optimizer-job.jar <span style="color:#ae81ff">\
+</span></span></span><span style="display:flex"><span> -a thrift://127.0.0.1:1261 <span style="color:#ae81ff">\
+</span></span></span><span style="display:flex"><span> -g flinkGroup <span style="color:#ae81ff">\
+</span></span></span><span style="display:flex"><span> -p <span style="color:#ae81ff">1</span>
 </span></span></code></pre></div><p>The description of the relevant parameters is shown in the following table:</p>
 <table>
 	<thead>
@@ -1463,17 +1458,17 @@ contain several optimizers with the same container implementation to facilitate 
 	</tbody>
 </table>
 <p>Or you can submit optimizer in your own Spark task development platform or local Spark environment with the following configuration. The main parameters include:</p>
-<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-shell" data-lang="shell"><span style="display:flex;"><span>./bin/spark-submit --master yarn --deploy-mode cluster <span style="color:#ae81ff">\
-</span></span></span><span style="display:flex;"><span> --name amoro-spark-optimizer-spark-group <span style="color:#ae81ff">\
-</span></span></span><span style="display:flex;"><span> --conf <span style="color:#e6db74">&#34;spark.driver.cores=1&#34;</span> <span style="color:#ae81ff">\
-</span></span></span><span style="display:flex;"><span> --conf <span style="color:#e6db74">&#34;spark.driver.memory=1g&#34;</span> <span style="color:#ae81ff">\
-</span></span></span><span style="display:flex;"><span> --conf <span style="color:#e6db74">&#34;spark.executor.cores=1&#34;</span> <span style="color:#ae81ff">\
-</span></span></span><span style="display:flex;"><span> --conf <span style="color:#e6db74">&#34;spark.executor.memory=2g&#34;</span> <span style="color:#ae81ff">\
-</span></span></span><span style="display:flex;"><span> --class org.apache.amoro.optimizer.spark.SparkOptimizer <span style="color:#ae81ff">\
-</span></span></span><span style="display:flex;"><span> <span style="color:#e6db74">${</span>AMORO_HOME<span style="color:#e6db74">}</span>/plugin/optimizer/spark/optimizer-job.jar <span style="color:#ae81ff">\
-</span></span></span><span style="display:flex;"><span> -a thrift://127.0.0.1:1261 <span style="color:#ae81ff">\
-</span></span></span><span style="display:flex;"><span> -g sparkGroup <span style="color:#ae81ff">\
-</span></span></span><span style="display:flex;"><span> -p <span style="color:#ae81ff">1</span>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-shell" data-lang="shell"><span style="display:flex"><span>./bin/spark-submit --master yarn --deploy-mode cluster <span style="color:#ae81ff">\
+</span></span></span><span style="display:flex"><span> --name amoro-spark-optimizer-spark-group <span style="color:#ae81ff">\
+</span></span></span><span style="display:flex"><span> --conf <span style="color:#e6db74">&#34;spark.driver.cores=1&#34;</span> <span style="color:#ae81ff">\
+</span></span></span><span style="display:flex"><span> --conf <span style="color:#e6db74">&#34;spark.driver.memory=1g&#34;</span> <span style="color:#ae81ff">\
+</span></span></span><span style="display:flex"><span> --conf <span style="color:#e6db74">&#34;spark.executor.cores=1&#34;</span> <span style="color:#ae81ff">\
+</span></span></span><span style="display:flex"><span> --conf <span style="color:#e6db74">&#34;spark.executor.memory=2g&#34;</span> <span style="color:#ae81ff">\
+</span></span></span><span style="display:flex"><span> --class org.apache.amoro.optimizer.spark.SparkOptimizer <span style="color:#ae81ff">\
+</span></span></span><span style="display:flex"><span> <span style="color:#e6db74">${</span>AMORO_HOME<span style="color:#e6db74">}</span>/plugin/optimizer/spark/optimizer-job.jar <span style="color:#ae81ff">\
+</span></span></span><span style="display:flex"><span> -a thrift://127.0.0.1:1261 <span style="color:#ae81ff">\
+</span></span></span><span style="display:flex"><span> -g sparkGroup <span style="color:#ae81ff">\
+</span></span></span><span style="display:flex"><span> -p <span style="color:#ae81ff">1</span>
 </span></span></code></pre></div><p>The description of the relevant parameters is shown in the following table:</p>
 <table>
 	<thead>

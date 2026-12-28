@@ -713,6 +713,103 @@ AMS process; a path on the browser&rsquo;s machine is not sufficient.</p>
 <a href="https://repo.maven.apache.org/maven2/org/apache/paimon/paimon-oss/0.5.0-incubating/paimon-oss-0.5.0-incubating.jar">OSS</a>
 package and put it in the &rsquo;lib&rsquo; directory of the Amoro installation package.
 </div>
+<h2 id="snapshot-expiration">Snapshot expiration</h2>
+<p>AMS can periodically expire snapshots for ordinary Paimon primary-key and append-only tables
+on the default branch. Install the Paimon format module (build AMS with
+<code>-Psupport-paimon-format</code>) and enable the <code>paimon</code> entry in
+<code>conf/plugins/process-factories.yaml</code>:</p>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-yaml" data-lang="yaml"><span style="display:flex"><span>  - <span style="color:#f92672">name</span>: <span style="color:#ae81ff">paimon</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">enabled</span>: <span style="color:#66d9ef">true</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">priority</span>: <span style="color:#ae81ff">100</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">properties</span>:
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">expire-snapshots.enabled</span>: <span style="color:#e6db74">&#34;true&#34;</span>
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">expire-snapshots.interval</span>: <span style="color:#e6db74">&#34;1h&#34;</span>
+</span></span></code></pre></div><p>The distributed configuration disables the <code>paimon</code> plugin. The plugin property
+<code>expire-snapshots.enabled</code> defaults to <code>true</code>. Set it to <code>false</code> to disable the action.
+When both the plugin and the action are enabled, set <code>expire-snapshots.interval</code> to a duration
+of at least one millisecond. If you omit the interval, AMS skips registration of the action.
+An invalid interval, including a duration shorter than one millisecond, prevents the AMS
+optimizing service from starting.
+Restart AMS after changing plugin configuration.</p>
+<p>Add <code>pool.paimon-expire-snapshots.thread-count: 1</code> to the existing <code>local</code> execution engine&rsquo;s
+properties in <code>conf/plugins/execute-engines.yaml</code> (included in the distributed configuration).
+This selects a dedicated pool; without it, the local engine falls back to its default pool.
+Paimon may use additional internal threads for file deletion.</p>
+<p>The Amoro table property <code>amoro.expire-snapshots.enabled</code> defaults to <code>true</code>.
+After enabling the plugin and configuring its interval, eligible tables are scheduled without
+an explicit table switch. For example, the following Paimon Flink SQL makes the settings explicit:</p>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-sql" data-lang="sql"><span style="display:flex"><span><span style="color:#66d9ef">ALTER</span> <span style="color:#66d9ef">TABLE</span> my_table <span style="color:#66d9ef">SET</span> (
+</span></span><span style="display:flex"><span>  <span style="color:#e6db74">&#39;write-only&#39;</span> <span style="color:#f92672">=</span> <span style="color:#e6db74">&#39;true&#39;</span>,
+</span></span><span style="display:flex"><span>  <span style="color:#e6db74">&#39;amoro.expire-snapshots.enabled&#39;</span> <span style="color:#f92672">=</span> <span style="color:#e6db74">&#39;true&#39;</span>
+</span></span><span style="display:flex"><span>);
+</span></span></code></pre></div><p>Set <code>amoro.expire-snapshots.enabled=false</code> on an individual table to exclude it; removing the property
+restores the default <code>true</code>. Both the plugin action switch and the table switch must be enabled,
+and <code>write-only=true</code> is still required. This native option skips automatic compaction as well
+as snapshot expiration on the write path; this feature does not provide replacement compaction.
+Enabling the plugin assigns snapshot expiration for eligible tables to AMS; coordinate or stop
+external snapshot-expiration jobs before enabling it.
+AMS does not detect other maintenance jobs or change table properties automatically.
+System tables and non-default branches are skipped. Tables with independent changelog retention
+remain eligible for snapshot expiration.
+This release does not schedule orphan-file deletion, independent changelog expiration, compaction,
+partition expiration or tag lifecycle management.</p>
+<h3 id="retention-settings">Retention settings</h3>
+<p>Each execution, including retries and execution after recovery, reads the latest table settings
+through its catalog. AMS uses the catalog&rsquo;s configured credentials and delegates snapshot
+expiration to Paimon without overriding the table&rsquo;s retention policy.
+The relevant native settings are <code>snapshot.num-retained.min</code>, <code>snapshot.num-retained.max</code>,
+<code>snapshot.time-retained</code> and <code>snapshot.expire.limit</code>. With Paimon 1.2.0, defaults are respectively
+10, 2147483647, 1 hour and 50.
+The maximum snapshot count can expire snapshots within the time window; time retention alone
+is not an absolute guarantee. Paimon remains responsible for tag and consumer protection.
+Invalid retention configurations fail before expiration.</p>
+<p>With independent changelog retention, native snapshot expiration preserves the files needed by
+changelog readers and archives expired snapshot metadata as changelog metadata.
+Archived changelogs are not expired by this action, even on later runs.
+Because <code>write-only=true</code> also disables writer-side automatic changelog expiration, arrange
+separate native changelog maintenance when needed; setting changelog retention alone does not
+make AMS enforce that retention limit.</p>
+<p>Choose the interval and native expiration limit according to snapshot generation rate, storage
+load and retention needs. AMS measures the interval from the last trigger. For example, if
+AMS triggers expiration at 10:00 and it finishes at 10:05, the next hourly check at 11:00
+can start a new task.</p>
+<p>Each attempt has its own expiration limit. AMS can retry a failed task up to three times.
+Retries and recovery do not reset the scheduling interval. Later checks can create a new task
+after retries are exhausted.</p>
+<h3 id="viewing-tasks">Viewing tasks</h3>
+<p>Expand a task in the table&rsquo;s <strong>Cleanup</strong> tab to see its latest recorded summary.
+<code>process.history-data-keep-time</code> controls how long AMS keeps task history, measured from task
+creation (seven days by default). <code>self-optimizing.runtime-data-expire-interval</code> controls how
+often AMS checks for expired records.</p>
+<p>While the snapshot expiration action is registered, AMS removes expired records for completed
+tasks, even if you disable the action on the table. AMS keeps failed tasks until they exhaust
+their retries. This cleanup leaves other actions on the same table untouched. Snapshot retention
+settings do not affect how long AMS keeps task history.</p>
+<ul>
+<li><code>outcome=executed</code> or <code>noop</code> means the native method returned a positive count or zero.
+<code>reported-expired-snapshots</code> is Paimon&rsquo;s reported snapshot result, not a verified deleted-file
+count or reclaimed byte count. Normal return does not prove every file deletion succeeded.</li>
+<li><code>outcome=skipped</code> means eligibility changed before execution. AMS skipped expiration for
+this attempt.</li>
+<li><code>error-stage</code> and <code>error-message</code> identify a failure. A failed task may already have expired
+snapshots. Each retry can replace the previous summary.</li>
+<li>If AMS cancels a task when it stops managing a table, it saves the latest available summary.
+If the task can no longer report its result, the summary can be empty or show an earlier attempt.</li>
+</ul>
+<h3 id="known-limitations">Known limitations</h3>
+<ul>
+<li>The interval controls scheduling checks. AMS skips a run while a previous task is pending,
+submitted or running. A new check can overlap with a retry after a failure.
+Queuing, execution and status polling can delay the next run.</li>
+<li>AMS does not support manual cancellation of Paimon snapshot expiration. Set
+<code>amoro.expire-snapshots.enabled=false</code> to stop future runs for a table. This does not
+interrupt an expiration already in progress or restore deleted files.</li>
+<li>A successful task can have an empty finish time, and its displayed duration can continue to
+increase on refresh.</li>
+<li>A task still recorded as <code>PENDING</code> when AMS stops remains in the history as <code>PENDING</code> after
+restart; later scheduling can create a new task. Recovery may repeat expiration and does not
+guarantee exactly-once execution.</li>
+</ul>
 </div>
                 
                     
@@ -732,7 +829,17 @@ package and put it in the &rsquo;lib&rsquo; directory of the Amoro installation 
 
 <div id="toc" class="markdown-body">
     <div id="full">
-        <nav id="TableOfContents"></nav>
+        <nav id="TableOfContents">
+  <ul>
+    <li><a href="#snapshot-expiration">Snapshot expiration</a>
+      <ul>
+        <li><a href="#retention-settings">Retention settings</a></li>
+        <li><a href="#viewing-tasks">Viewing tasks</a></li>
+        <li><a href="#known-limitations">Known limitations</a></li>
+      </ul>
+    </li>
+  </ul>
+</nav>
     </div>
 </div>
 
