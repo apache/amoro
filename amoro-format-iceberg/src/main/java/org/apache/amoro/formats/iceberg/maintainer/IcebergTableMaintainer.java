@@ -1162,7 +1162,8 @@ public class IcebergTableMaintainer implements TableMaintainer {
         // Iceberg truncates string bounds (truncate(16) by default) and rounds the last kept
         // character up, so a bound of a longer value does not match the pattern. The bound is
         // still not smaller than any value in the file, so compare it as a string, as the scan
-        // filter does.
+        // filter does. A bound that fails to parse for another reason, such as a value that does
+        // not match the pattern, takes the same path.
         return upperBound.toString().compareTo((String) expireValue) <= 0
             ? Literal.of(0L)
             : literal;
