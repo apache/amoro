@@ -342,64 +342,64 @@
 <p>If you are more interested in the <code>Mixed-Hive Format</code> or the <code>Paimon Format</code>, you can refer to: <a href="/docs/latest/mixed-hive-format/">Mixed-Hive Format</a> and <a href="/docs/latest/paimon-format/">Paimon Format</a>. For specific information on the different formats supported by Amoro, please refer to: <a href="/docs/latest/formats-overview/">Table Format</a>.</p>
 <p>Before starting the quick demo, some steps are required to prepare the environment. The fastest way to get started is to use a docker-compose file that uses the apache/amoro image. To use this, you&rsquo;ll need to install the <a href="https://docs.docker.com/get-docker/">Docker CLI</a> as well as the <a href="https://github.com/docker/compose-cli/blob/main/INSTALL.md">Docker Compose CLI</a>.</p>
 <p>Once you have those, save the yaml below into a file named docker-compose.yml:</p>
-<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-yaml" data-lang="yaml"><span style="display:flex;"><span><span style="color:#f92672">version</span>: <span style="color:#e6db74">&#34;3&#34;</span>
-</span></span><span style="display:flex;"><span><span style="color:#f92672">services</span>:
-</span></span><span style="display:flex;"><span>  <span style="color:#f92672">minio</span>:
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">image</span>: <span style="color:#ae81ff">minio/minio</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">container_name</span>: <span style="color:#ae81ff">minio</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">environment</span>:
-</span></span><span style="display:flex;"><span>      - <span style="color:#ae81ff">MINIO_ROOT_USER=admin</span>
-</span></span><span style="display:flex;"><span>      - <span style="color:#ae81ff">MINIO_ROOT_PASSWORD=password</span>
-</span></span><span style="display:flex;"><span>      - <span style="color:#ae81ff">MINIO_DOMAIN=minio</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">networks</span>:
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">amoro_network</span>:
-</span></span><span style="display:flex;"><span>        <span style="color:#f92672">aliases</span>:
-</span></span><span style="display:flex;"><span>          - <span style="color:#ae81ff">warehouse.minio</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">ports</span>:
-</span></span><span style="display:flex;"><span>      - <span style="color:#ae81ff">9001</span>:<span style="color:#ae81ff">9001</span>
-</span></span><span style="display:flex;"><span>      - <span style="color:#ae81ff">9000</span>:<span style="color:#ae81ff">9000</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">command</span>: [ <span style="color:#e6db74">&#34;server&#34;</span>, <span style="color:#e6db74">&#34;/data&#34;</span>, <span style="color:#e6db74">&#34;--console-address&#34;</span>, <span style="color:#e6db74">&#34;:9001&#34;</span> ]
-</span></span><span style="display:flex;"><span>  <span style="color:#f92672">mc</span>:
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">depends_on</span>:
-</span></span><span style="display:flex;"><span>      - <span style="color:#ae81ff">minio</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">image</span>: <span style="color:#ae81ff">minio/mc</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">container_name</span>: <span style="color:#ae81ff">mc</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">networks</span>:
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">amoro_network</span>:
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">environment</span>:
-</span></span><span style="display:flex;"><span>      - <span style="color:#ae81ff">AWS_ACCESS_KEY_ID=admin</span>
-</span></span><span style="display:flex;"><span>      - <span style="color:#ae81ff">AWS_SECRET_ACCESS_KEY=password</span>
-</span></span><span style="display:flex;"><span>      - <span style="color:#ae81ff">AWS_REGION=us-east-1</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">entrypoint</span>: &gt;<span style="color:#e6db74">
-</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">      /bin/sh -c &#34;
-</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">      until (/usr/bin/mc alias set minio http://minio:9000 admin password) do echo &#39;...waiting...&#39; &amp;&amp; sleep 1; done;
-</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">      /usr/bin/mc rm -r --force minio/warehouse;
-</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">      /usr/bin/mc mb minio/warehouse;
-</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">      /usr/bin/mc anonymous set public minio/warehouse;
-</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">      tail -f /dev/null
-</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">      &#34;</span>
-</span></span><span style="display:flex;"><span>  <span style="color:#f92672">amoro</span>:
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">image</span>: <span style="color:#ae81ff">apache/amoro</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">container_name</span>: <span style="color:#ae81ff">amoro</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">ports</span>:
-</span></span><span style="display:flex;"><span>      - <span style="color:#ae81ff">8081</span>:<span style="color:#ae81ff">8081</span>
-</span></span><span style="display:flex;"><span>      - <span style="color:#ae81ff">1630</span>:<span style="color:#ae81ff">1630</span>
-</span></span><span style="display:flex;"><span>      - <span style="color:#ae81ff">1260</span>:<span style="color:#ae81ff">1260</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">environment</span>:
-</span></span><span style="display:flex;"><span>      - <span style="color:#ae81ff">JVM_XMS=1024</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">networks</span>:
-</span></span><span style="display:flex;"><span>      <span style="color:#f92672">amoro_network</span>:
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">volumes</span>:
-</span></span><span style="display:flex;"><span>      - <span style="color:#ae81ff">./amoro:/tmp/warehouse</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">command</span>: [<span style="color:#e6db74">&#34;/entrypoint.sh&#34;</span>, <span style="color:#e6db74">&#34;ams&#34;</span>]
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">tty</span>: <span style="color:#66d9ef">true</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">stdin_open</span>: <span style="color:#66d9ef">true</span>
-</span></span><span style="display:flex;"><span>
-</span></span><span style="display:flex;"><span><span style="color:#f92672">networks</span>:
-</span></span><span style="display:flex;"><span>  <span style="color:#f92672">amoro_network</span>:
-</span></span><span style="display:flex;"><span>    <span style="color:#f92672">driver</span>: <span style="color:#ae81ff">bridge</span>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-yaml" data-lang="yaml"><span style="display:flex"><span><span style="color:#f92672">version</span>: <span style="color:#e6db74">&#34;3&#34;</span>
+</span></span><span style="display:flex"><span><span style="color:#f92672">services</span>:
+</span></span><span style="display:flex"><span>  <span style="color:#f92672">minio</span>:
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">image</span>: <span style="color:#ae81ff">minio/minio</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">container_name</span>: <span style="color:#ae81ff">minio</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">environment</span>:
+</span></span><span style="display:flex"><span>      - <span style="color:#ae81ff">MINIO_ROOT_USER=admin</span>
+</span></span><span style="display:flex"><span>      - <span style="color:#ae81ff">MINIO_ROOT_PASSWORD=password</span>
+</span></span><span style="display:flex"><span>      - <span style="color:#ae81ff">MINIO_DOMAIN=minio</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">networks</span>:
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">amoro_network</span>:
+</span></span><span style="display:flex"><span>        <span style="color:#f92672">aliases</span>:
+</span></span><span style="display:flex"><span>          - <span style="color:#ae81ff">warehouse.minio</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">ports</span>:
+</span></span><span style="display:flex"><span>      - <span style="color:#ae81ff">9001:9001</span>
+</span></span><span style="display:flex"><span>      - <span style="color:#ae81ff">9000:9000</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">command</span>: [ <span style="color:#e6db74">&#34;server&#34;</span>, <span style="color:#e6db74">&#34;/data&#34;</span>, <span style="color:#e6db74">&#34;--console-address&#34;</span>, <span style="color:#e6db74">&#34;:9001&#34;</span> ]
+</span></span><span style="display:flex"><span>  <span style="color:#f92672">mc</span>:
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">depends_on</span>:
+</span></span><span style="display:flex"><span>      - <span style="color:#ae81ff">minio</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">image</span>: <span style="color:#ae81ff">minio/mc</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">container_name</span>: <span style="color:#ae81ff">mc</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">networks</span>:
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">amoro_network</span>:
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">environment</span>:
+</span></span><span style="display:flex"><span>      - <span style="color:#ae81ff">AWS_ACCESS_KEY_ID=admin</span>
+</span></span><span style="display:flex"><span>      - <span style="color:#ae81ff">AWS_SECRET_ACCESS_KEY=password</span>
+</span></span><span style="display:flex"><span>      - <span style="color:#ae81ff">AWS_REGION=us-east-1</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">entrypoint</span>: &gt;<span style="color:#e6db74">
+</span></span></span><span style="display:flex"><span><span style="color:#e6db74">      /bin/sh -c &#34;
+</span></span></span><span style="display:flex"><span><span style="color:#e6db74">      until (/usr/bin/mc alias set minio http://minio:9000 admin password) do echo &#39;...waiting...&#39; &amp;&amp; sleep 1; done;
+</span></span></span><span style="display:flex"><span><span style="color:#e6db74">      /usr/bin/mc rm -r --force minio/warehouse;
+</span></span></span><span style="display:flex"><span><span style="color:#e6db74">      /usr/bin/mc mb minio/warehouse;
+</span></span></span><span style="display:flex"><span><span style="color:#e6db74">      /usr/bin/mc anonymous set public minio/warehouse;
+</span></span></span><span style="display:flex"><span><span style="color:#e6db74">      tail -f /dev/null
+</span></span></span><span style="display:flex"><span><span style="color:#e6db74">      &#34;</span>
+</span></span><span style="display:flex"><span>  <span style="color:#f92672">amoro</span>:
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">image</span>: <span style="color:#ae81ff">apache/amoro</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">container_name</span>: <span style="color:#ae81ff">amoro</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">ports</span>:
+</span></span><span style="display:flex"><span>      - <span style="color:#ae81ff">8081:8081</span>
+</span></span><span style="display:flex"><span>      - <span style="color:#ae81ff">1630:1630</span>
+</span></span><span style="display:flex"><span>      - <span style="color:#ae81ff">1260:1260</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">environment</span>:
+</span></span><span style="display:flex"><span>      - <span style="color:#ae81ff">JVM_XMS=1024</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">networks</span>:
+</span></span><span style="display:flex"><span>      <span style="color:#f92672">amoro_network</span>:
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">volumes</span>:
+</span></span><span style="display:flex"><span>      - <span style="color:#ae81ff">./amoro:/tmp/warehouse</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">command</span>: [<span style="color:#e6db74">&#34;/entrypoint.sh&#34;</span>, <span style="color:#e6db74">&#34;ams&#34;</span>]
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">tty</span>: <span style="color:#66d9ef">true</span>
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">stdin_open</span>: <span style="color:#66d9ef">true</span>
+</span></span><span style="display:flex"><span>
+</span></span><span style="display:flex"><span><span style="color:#f92672">networks</span>:
+</span></span><span style="display:flex"><span>  <span style="color:#f92672">amoro_network</span>:
+</span></span><span style="display:flex"><span>    <span style="color:#f92672">driver</span>: <span style="color:#ae81ff">bridge</span>
 </span></span></code></pre></div><p>Next, start up the docker containers with this command:</p>
-<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-shell" data-lang="shell"><span style="display:flex;"><span>docker-compose up
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-shell" data-lang="shell"><span style="display:flex"><span>docker-compose up
 </span></span></code></pre></div><h2 id="prepare-steps">Prepare steps</h2>
 <h3 id="create-optimizer-group">Create optimizer group</h3>
 <p>Open <a href="http://localhost:1630">http://localhost:1630</a> and sign in with the demo username and password (<code>admin</code> / <code>admin</code>).</p>
@@ -466,38 +466,38 @@ Copy the Spark SQL example that matches the table format you chose for that cata
 <input id="spark-shell" type="radio" name="CreateATable" onclick="selectExampleLanguage('spark-queries', 'spark-shell')">
 <label for="spark-shell">Mixed-Iceberg Format</label>
 <codeblock class="spark-sql">
-      <div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-sql" data-lang="sql"><span style="display:flex;"><span><span style="color:#66d9ef">CREATE</span> <span style="color:#66d9ef">DATABASE</span> <span style="color:#66d9ef">IF</span> <span style="color:#66d9ef">NOT</span> <span style="color:#66d9ef">EXISTS</span> db;
-</span></span><span style="display:flex;"><span><span style="color:#66d9ef">CREATE</span> <span style="color:#66d9ef">TABLE</span> <span style="color:#66d9ef">IF</span> <span style="color:#66d9ef">NOT</span> <span style="color:#66d9ef">EXISTS</span> db.<span style="color:#66d9ef">user</span> (
-</span></span><span style="display:flex;"><span>    id INT,
-</span></span><span style="display:flex;"><span>    name string,
-</span></span><span style="display:flex;"><span>    ts <span style="color:#66d9ef">TIMESTAMP</span>
-</span></span><span style="display:flex;"><span>) <span style="color:#66d9ef">USING</span> iceberg 
-</span></span><span style="display:flex;"><span>PARTITIONED <span style="color:#66d9ef">BY</span> (days(ts));
-</span></span><span style="display:flex;"><span>
-</span></span><span style="display:flex;"><span><span style="color:#66d9ef">INSERT</span> OVERWRITE db.<span style="color:#66d9ef">user</span> <span style="color:#66d9ef">VALUES</span> 
-</span></span><span style="display:flex;"><span>(<span style="color:#ae81ff">1</span>, <span style="color:#e6db74">&#34;eric&#34;</span>, <span style="color:#66d9ef">timestamp</span>(<span style="color:#e6db74">&#34;2022-07-01 12:32:00&#34;</span>)),
-</span></span><span style="display:flex;"><span>(<span style="color:#ae81ff">2</span>, <span style="color:#e6db74">&#34;frank&#34;</span>, <span style="color:#66d9ef">timestamp</span>(<span style="color:#e6db74">&#34;2022-07-02 09:11:00&#34;</span>)),
-</span></span><span style="display:flex;"><span>(<span style="color:#ae81ff">3</span>, <span style="color:#e6db74">&#34;lee&#34;</span>, <span style="color:#66d9ef">timestamp</span>(<span style="color:#e6db74">&#34;2022-07-02 10:11:00&#34;</span>));
-</span></span><span style="display:flex;"><span>
-</span></span><span style="display:flex;"><span><span style="color:#66d9ef">SELECT</span> <span style="color:#f92672">*</span> <span style="color:#66d9ef">FROM</span> db.<span style="color:#66d9ef">user</span>;
+      <div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-sql" data-lang="sql"><span style="display:flex"><span><span style="color:#66d9ef">CREATE</span> <span style="color:#66d9ef">DATABASE</span> <span style="color:#66d9ef">IF</span> <span style="color:#66d9ef">NOT</span> <span style="color:#66d9ef">EXISTS</span> db;
+</span></span><span style="display:flex"><span><span style="color:#66d9ef">CREATE</span> <span style="color:#66d9ef">TABLE</span> <span style="color:#66d9ef">IF</span> <span style="color:#66d9ef">NOT</span> <span style="color:#66d9ef">EXISTS</span> db.<span style="color:#66d9ef">user</span> (
+</span></span><span style="display:flex"><span>    id INT,
+</span></span><span style="display:flex"><span>    name string,
+</span></span><span style="display:flex"><span>    ts <span style="color:#66d9ef">TIMESTAMP</span>
+</span></span><span style="display:flex"><span>) <span style="color:#66d9ef">USING</span> iceberg 
+</span></span><span style="display:flex"><span>PARTITIONED <span style="color:#66d9ef">BY</span> (days(ts));
+</span></span><span style="display:flex"><span>
+</span></span><span style="display:flex"><span><span style="color:#66d9ef">INSERT</span> OVERWRITE db.<span style="color:#66d9ef">user</span> <span style="color:#66d9ef">VALUES</span> 
+</span></span><span style="display:flex"><span>(<span style="color:#ae81ff">1</span>, <span style="color:#e6db74">&#34;eric&#34;</span>, <span style="color:#66d9ef">timestamp</span>(<span style="color:#e6db74">&#34;2022-07-01 12:32:00&#34;</span>)),
+</span></span><span style="display:flex"><span>(<span style="color:#ae81ff">2</span>, <span style="color:#e6db74">&#34;frank&#34;</span>, <span style="color:#66d9ef">timestamp</span>(<span style="color:#e6db74">&#34;2022-07-02 09:11:00&#34;</span>)),
+</span></span><span style="display:flex"><span>(<span style="color:#ae81ff">3</span>, <span style="color:#e6db74">&#34;lee&#34;</span>, <span style="color:#66d9ef">timestamp</span>(<span style="color:#e6db74">&#34;2022-07-02 10:11:00&#34;</span>));
+</span></span><span style="display:flex"><span>
+</span></span><span style="display:flex"><span><span style="color:#66d9ef">SELECT</span> <span style="color:#f92672">*</span> <span style="color:#66d9ef">FROM</span> db.<span style="color:#66d9ef">user</span>;
 </span></span></code></pre></div>
 </codeblock>
 <codeblock class="spark-shell">
-      <div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-sql" data-lang="sql"><span style="display:flex;"><span><span style="color:#66d9ef">CREATE</span> <span style="color:#66d9ef">DATABASE</span> <span style="color:#66d9ef">IF</span> <span style="color:#66d9ef">NOT</span> <span style="color:#66d9ef">EXISTS</span> db;
-</span></span><span style="display:flex;"><span><span style="color:#66d9ef">CREATE</span> <span style="color:#66d9ef">TABLE</span> <span style="color:#66d9ef">IF</span> <span style="color:#66d9ef">NOT</span> <span style="color:#66d9ef">EXISTS</span> db.<span style="color:#66d9ef">user</span> (
-</span></span><span style="display:flex;"><span>    id INT,
-</span></span><span style="display:flex;"><span>    name string,
-</span></span><span style="display:flex;"><span>    ts <span style="color:#66d9ef">TIMESTAMP</span>,
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">PRIMARY</span> <span style="color:#66d9ef">KEY</span>(id)
-</span></span><span style="display:flex;"><span>) <span style="color:#66d9ef">USING</span> mixed_iceberg 
-</span></span><span style="display:flex;"><span>PARTITIONED <span style="color:#66d9ef">BY</span> (days(ts));
-</span></span><span style="display:flex;"><span>
-</span></span><span style="display:flex;"><span><span style="color:#66d9ef">INSERT</span> OVERWRITE db.<span style="color:#66d9ef">user</span> <span style="color:#66d9ef">VALUES</span> 
-</span></span><span style="display:flex;"><span>(<span style="color:#ae81ff">1</span>, <span style="color:#e6db74">&#34;eric&#34;</span>, <span style="color:#66d9ef">timestamp</span>(<span style="color:#e6db74">&#34;2022-07-01 12:32:00&#34;</span>)),
-</span></span><span style="display:flex;"><span>(<span style="color:#ae81ff">2</span>, <span style="color:#e6db74">&#34;frank&#34;</span>, <span style="color:#66d9ef">timestamp</span>(<span style="color:#e6db74">&#34;2022-07-02 09:11:00&#34;</span>)),
-</span></span><span style="display:flex;"><span>(<span style="color:#ae81ff">3</span>, <span style="color:#e6db74">&#34;lee&#34;</span>, <span style="color:#66d9ef">timestamp</span>(<span style="color:#e6db74">&#34;2022-07-02 10:11:00&#34;</span>));
-</span></span><span style="display:flex;"><span>
-</span></span><span style="display:flex;"><span><span style="color:#66d9ef">SELECT</span> <span style="color:#f92672">*</span> <span style="color:#66d9ef">FROM</span> db.<span style="color:#66d9ef">user</span>;
+      <div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-sql" data-lang="sql"><span style="display:flex"><span><span style="color:#66d9ef">CREATE</span> <span style="color:#66d9ef">DATABASE</span> <span style="color:#66d9ef">IF</span> <span style="color:#66d9ef">NOT</span> <span style="color:#66d9ef">EXISTS</span> db;
+</span></span><span style="display:flex"><span><span style="color:#66d9ef">CREATE</span> <span style="color:#66d9ef">TABLE</span> <span style="color:#66d9ef">IF</span> <span style="color:#66d9ef">NOT</span> <span style="color:#66d9ef">EXISTS</span> db.<span style="color:#66d9ef">user</span> (
+</span></span><span style="display:flex"><span>    id INT,
+</span></span><span style="display:flex"><span>    name string,
+</span></span><span style="display:flex"><span>    ts <span style="color:#66d9ef">TIMESTAMP</span>,
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">PRIMARY</span> <span style="color:#66d9ef">KEY</span>(id)
+</span></span><span style="display:flex"><span>) <span style="color:#66d9ef">USING</span> mixed_iceberg 
+</span></span><span style="display:flex"><span>PARTITIONED <span style="color:#66d9ef">BY</span> (days(ts));
+</span></span><span style="display:flex"><span>
+</span></span><span style="display:flex"><span><span style="color:#66d9ef">INSERT</span> OVERWRITE db.<span style="color:#66d9ef">user</span> <span style="color:#66d9ef">VALUES</span> 
+</span></span><span style="display:flex"><span>(<span style="color:#ae81ff">1</span>, <span style="color:#e6db74">&#34;eric&#34;</span>, <span style="color:#66d9ef">timestamp</span>(<span style="color:#e6db74">&#34;2022-07-01 12:32:00&#34;</span>)),
+</span></span><span style="display:flex"><span>(<span style="color:#ae81ff">2</span>, <span style="color:#e6db74">&#34;frank&#34;</span>, <span style="color:#66d9ef">timestamp</span>(<span style="color:#e6db74">&#34;2022-07-02 09:11:00&#34;</span>)),
+</span></span><span style="display:flex"><span>(<span style="color:#ae81ff">3</span>, <span style="color:#e6db74">&#34;lee&#34;</span>, <span style="color:#66d9ef">timestamp</span>(<span style="color:#e6db74">&#34;2022-07-02 10:11:00&#34;</span>));
+</span></span><span style="display:flex"><span>
+</span></span><span style="display:flex"><span><span style="color:#66d9ef">SELECT</span> <span style="color:#f92672">*</span> <span style="color:#66d9ef">FROM</span> db.<span style="color:#66d9ef">user</span>;
 </span></span></code></pre></div>
 </codeblock>
 </div>
@@ -509,24 +509,24 @@ below the editor. On the first run, it shows three rows.</p>
 <p><img src="../images/quickstart/terminal-query-result.png" alt="Terminal showing three query results from demo_catalog"></p>
 <h3 id="make-some-changes">Make some changes</h3>
 <p>Execute the following SQL statements one by one in the <code>Terminal</code>:</p>
-<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-sql" data-lang="sql"><span style="display:flex;"><span><span style="color:#75715e">-- insert a few rows first
-</span></span></span><span style="display:flex;"><span><span style="color:#66d9ef">INSERT</span> <span style="color:#66d9ef">INTO</span> db.<span style="color:#66d9ef">user</span> (id, name, ts) <span style="color:#66d9ef">VALUES</span> (<span style="color:#ae81ff">4</span>, <span style="color:#e6db74">&#39;rock&#39;</span>,  <span style="color:#66d9ef">CAST</span>(<span style="color:#e6db74">&#39;2022-07-02 01:11:20&#39;</span> <span style="color:#66d9ef">AS</span> <span style="color:#66d9ef">TIMESTAMP</span>));
-</span></span><span style="display:flex;"><span><span style="color:#66d9ef">INSERT</span> <span style="color:#66d9ef">INTO</span> db.<span style="color:#66d9ef">user</span> (id, name, ts) <span style="color:#66d9ef">VALUES</span> (<span style="color:#ae81ff">5</span>, <span style="color:#e6db74">&#39;jack&#39;</span>,  <span style="color:#66d9ef">CAST</span>(<span style="color:#e6db74">&#39;2022-07-02 05:22:10&#39;</span> <span style="color:#66d9ef">AS</span> <span style="color:#66d9ef">TIMESTAMP</span>));
-</span></span><span style="display:flex;"><span><span style="color:#66d9ef">INSERT</span> <span style="color:#66d9ef">INTO</span> db.<span style="color:#66d9ef">user</span> (id, name, ts) <span style="color:#66d9ef">VALUES</span> (<span style="color:#ae81ff">6</span>, <span style="color:#e6db74">&#39;mars&#39;</span>,  <span style="color:#66d9ef">CAST</span>(<span style="color:#e6db74">&#39;2022-07-02 08:23:20&#39;</span> <span style="color:#66d9ef">AS</span> <span style="color:#66d9ef">TIMESTAMP</span>));
-</span></span><span style="display:flex;"><span><span style="color:#66d9ef">INSERT</span> <span style="color:#66d9ef">INTO</span> db.<span style="color:#66d9ef">user</span> (id, name, ts) <span style="color:#66d9ef">VALUES</span> (<span style="color:#ae81ff">7</span>, <span style="color:#e6db74">&#39;cloe&#39;</span>,  <span style="color:#66d9ef">CAST</span>(<span style="color:#e6db74">&#39;2022-07-02 08:44:50&#39;</span> <span style="color:#66d9ef">AS</span> <span style="color:#66d9ef">TIMESTAMP</span>));
-</span></span><span style="display:flex;"><span><span style="color:#66d9ef">INSERT</span> <span style="color:#66d9ef">INTO</span> db.<span style="color:#66d9ef">user</span> (id, name, ts) <span style="color:#66d9ef">VALUES</span> (<span style="color:#ae81ff">8</span>, <span style="color:#e6db74">&#39;smith&#39;</span>, <span style="color:#66d9ef">CAST</span>(<span style="color:#e6db74">&#39;2022-07-02 10:52:20&#39;</span> <span style="color:#66d9ef">AS</span> <span style="color:#66d9ef">TIMESTAMP</span>));
-</span></span><span style="display:flex;"><span><span style="color:#66d9ef">INSERT</span> <span style="color:#66d9ef">INTO</span> db.<span style="color:#66d9ef">user</span> (id, name, ts) <span style="color:#66d9ef">VALUES</span> (<span style="color:#ae81ff">9</span>, <span style="color:#e6db74">&#39;piec&#39;</span>,  <span style="color:#66d9ef">CAST</span>(<span style="color:#e6db74">&#39;2022-07-02 11:24:30&#39;</span> <span style="color:#66d9ef">AS</span> <span style="color:#66d9ef">TIMESTAMP</span>));
-</span></span><span style="display:flex;"><span><span style="color:#66d9ef">INSERT</span> <span style="color:#66d9ef">INTO</span> db.<span style="color:#66d9ef">user</span> (id, name, ts) <span style="color:#66d9ef">VALUES</span> (<span style="color:#ae81ff">10</span>, <span style="color:#e6db74">&#39;vovo&#39;</span>, <span style="color:#66d9ef">CAST</span>(<span style="color:#e6db74">&#39;2022-07-02 12:00:20&#39;</span> <span style="color:#66d9ef">AS</span> <span style="color:#66d9ef">TIMESTAMP</span>));
-</span></span><span style="display:flex;"><span>
-</span></span><span style="display:flex;"><span>
-</span></span><span style="display:flex;"><span><span style="color:#75715e">-- delete some rows then
-</span></span></span><span style="display:flex;"><span><span style="color:#66d9ef">DELETE</span> <span style="color:#66d9ef">FROM</span> db.<span style="color:#66d9ef">user</span> <span style="color:#66d9ef">where</span> id <span style="color:#f92672">=</span> <span style="color:#ae81ff">1</span>;
-</span></span><span style="display:flex;"><span><span style="color:#66d9ef">DELETE</span> <span style="color:#66d9ef">FROM</span> db.<span style="color:#66d9ef">user</span> <span style="color:#66d9ef">where</span> id <span style="color:#f92672">=</span> <span style="color:#ae81ff">4</span>;
-</span></span><span style="display:flex;"><span><span style="color:#66d9ef">DELETE</span> <span style="color:#66d9ef">FROM</span> db.<span style="color:#66d9ef">user</span> <span style="color:#66d9ef">where</span> id <span style="color:#f92672">=</span> <span style="color:#ae81ff">7</span>;
-</span></span><span style="display:flex;"><span>
-</span></span><span style="display:flex;"><span>
-</span></span><span style="display:flex;"><span><span style="color:#75715e">-- query the table 
-</span></span></span><span style="display:flex;"><span><span style="color:#66d9ef">SELECT</span> <span style="color:#f92672">*</span> <span style="color:#66d9ef">from</span> db.<span style="color:#66d9ef">user</span>;
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-sql" data-lang="sql"><span style="display:flex"><span><span style="color:#75715e">-- insert a few rows first
+</span></span></span><span style="display:flex"><span><span style="color:#66d9ef">INSERT</span> <span style="color:#66d9ef">INTO</span> db.<span style="color:#66d9ef">user</span> (id, name, ts) <span style="color:#66d9ef">VALUES</span> (<span style="color:#ae81ff">4</span>, <span style="color:#e6db74">&#39;rock&#39;</span>,  <span style="color:#66d9ef">CAST</span>(<span style="color:#e6db74">&#39;2022-07-02 01:11:20&#39;</span> <span style="color:#66d9ef">AS</span> <span style="color:#66d9ef">TIMESTAMP</span>));
+</span></span><span style="display:flex"><span><span style="color:#66d9ef">INSERT</span> <span style="color:#66d9ef">INTO</span> db.<span style="color:#66d9ef">user</span> (id, name, ts) <span style="color:#66d9ef">VALUES</span> (<span style="color:#ae81ff">5</span>, <span style="color:#e6db74">&#39;jack&#39;</span>,  <span style="color:#66d9ef">CAST</span>(<span style="color:#e6db74">&#39;2022-07-02 05:22:10&#39;</span> <span style="color:#66d9ef">AS</span> <span style="color:#66d9ef">TIMESTAMP</span>));
+</span></span><span style="display:flex"><span><span style="color:#66d9ef">INSERT</span> <span style="color:#66d9ef">INTO</span> db.<span style="color:#66d9ef">user</span> (id, name, ts) <span style="color:#66d9ef">VALUES</span> (<span style="color:#ae81ff">6</span>, <span style="color:#e6db74">&#39;mars&#39;</span>,  <span style="color:#66d9ef">CAST</span>(<span style="color:#e6db74">&#39;2022-07-02 08:23:20&#39;</span> <span style="color:#66d9ef">AS</span> <span style="color:#66d9ef">TIMESTAMP</span>));
+</span></span><span style="display:flex"><span><span style="color:#66d9ef">INSERT</span> <span style="color:#66d9ef">INTO</span> db.<span style="color:#66d9ef">user</span> (id, name, ts) <span style="color:#66d9ef">VALUES</span> (<span style="color:#ae81ff">7</span>, <span style="color:#e6db74">&#39;cloe&#39;</span>,  <span style="color:#66d9ef">CAST</span>(<span style="color:#e6db74">&#39;2022-07-02 08:44:50&#39;</span> <span style="color:#66d9ef">AS</span> <span style="color:#66d9ef">TIMESTAMP</span>));
+</span></span><span style="display:flex"><span><span style="color:#66d9ef">INSERT</span> <span style="color:#66d9ef">INTO</span> db.<span style="color:#66d9ef">user</span> (id, name, ts) <span style="color:#66d9ef">VALUES</span> (<span style="color:#ae81ff">8</span>, <span style="color:#e6db74">&#39;smith&#39;</span>, <span style="color:#66d9ef">CAST</span>(<span style="color:#e6db74">&#39;2022-07-02 10:52:20&#39;</span> <span style="color:#66d9ef">AS</span> <span style="color:#66d9ef">TIMESTAMP</span>));
+</span></span><span style="display:flex"><span><span style="color:#66d9ef">INSERT</span> <span style="color:#66d9ef">INTO</span> db.<span style="color:#66d9ef">user</span> (id, name, ts) <span style="color:#66d9ef">VALUES</span> (<span style="color:#ae81ff">9</span>, <span style="color:#e6db74">&#39;piec&#39;</span>,  <span style="color:#66d9ef">CAST</span>(<span style="color:#e6db74">&#39;2022-07-02 11:24:30&#39;</span> <span style="color:#66d9ef">AS</span> <span style="color:#66d9ef">TIMESTAMP</span>));
+</span></span><span style="display:flex"><span><span style="color:#66d9ef">INSERT</span> <span style="color:#66d9ef">INTO</span> db.<span style="color:#66d9ef">user</span> (id, name, ts) <span style="color:#66d9ef">VALUES</span> (<span style="color:#ae81ff">10</span>, <span style="color:#e6db74">&#39;vovo&#39;</span>, <span style="color:#66d9ef">CAST</span>(<span style="color:#e6db74">&#39;2022-07-02 12:00:20&#39;</span> <span style="color:#66d9ef">AS</span> <span style="color:#66d9ef">TIMESTAMP</span>));
+</span></span><span style="display:flex"><span>
+</span></span><span style="display:flex"><span>
+</span></span><span style="display:flex"><span><span style="color:#75715e">-- delete some rows then
+</span></span></span><span style="display:flex"><span><span style="color:#66d9ef">DELETE</span> <span style="color:#66d9ef">FROM</span> db.<span style="color:#66d9ef">user</span> <span style="color:#66d9ef">where</span> id <span style="color:#f92672">=</span> <span style="color:#ae81ff">1</span>;
+</span></span><span style="display:flex"><span><span style="color:#66d9ef">DELETE</span> <span style="color:#66d9ef">FROM</span> db.<span style="color:#66d9ef">user</span> <span style="color:#66d9ef">where</span> id <span style="color:#f92672">=</span> <span style="color:#ae81ff">4</span>;
+</span></span><span style="display:flex"><span><span style="color:#66d9ef">DELETE</span> <span style="color:#66d9ef">FROM</span> db.<span style="color:#66d9ef">user</span> <span style="color:#66d9ef">where</span> id <span style="color:#f92672">=</span> <span style="color:#ae81ff">7</span>;
+</span></span><span style="display:flex"><span>
+</span></span><span style="display:flex"><span>
+</span></span><span style="display:flex"><span><span style="color:#75715e">-- query the table 
+</span></span></span><span style="display:flex"><span><span style="color:#66d9ef">SELECT</span> <span style="color:#f92672">*</span> <span style="color:#66d9ef">from</span> db.<span style="color:#66d9ef">user</span>;
 </span></span></code></pre></div><h3 id="check-self-optimizing">Check self-optimizing</h3>
 <p>As new data is written to the table, Amoro will automatically trigger self-optimizing on the table.</p>
 <p>Click on <code>Tables</code> in the sidebar, select the test table to enter the table details page, and switch to the <code>Optimizing</code> tab, where you can see all the self-optimizing tasks on the table.</p>
@@ -537,7 +537,7 @@ below the editor. On the first run, it shows three rows.</p>
 <div class="info">
     After finishing the demo, you can run the following command in the directory of docker-compose.yml to stop all containers:
 </div>
-<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-shell" data-lang="shell"><span style="display:flex;"><span>docker-compose down
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-shell" data-lang="shell"><span style="display:flex"><span>docker-compose down
 </span></span></code></pre></div></div>
                 
                     

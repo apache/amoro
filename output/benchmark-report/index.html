@@ -529,66 +529,66 @@
 <p>Before starting TPC-H testing, start a Flink job to synchronize both the history data and real-time data from MySQL into the data lake.
 Afterwards, execute TPC-H testing through query engines such as Trino or Presto.</p>
 <p>TPC-H contains 22 query statements, only three of which are listed here due to space limitation:</p>
-<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-sql" data-lang="sql"><span style="display:flex;"><span><span style="color:#75715e">-- query1 
-</span></span></span><span style="display:flex;"><span><span style="color:#66d9ef">SELECT</span> ol_number,
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">sum</span>(ol_quantity) <span style="color:#66d9ef">AS</span> sum_qty,
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">sum</span>(ol_amount) <span style="color:#66d9ef">AS</span> sum_amount,
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">avg</span>(ol_quantity) <span style="color:#66d9ef">AS</span> avg_qty,
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">avg</span>(ol_amount) <span style="color:#66d9ef">AS</span> avg_amount,
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">count</span>(<span style="color:#f92672">*</span>) <span style="color:#66d9ef">AS</span> count_order
-</span></span><span style="display:flex;"><span><span style="color:#66d9ef">FROM</span> order_line
-</span></span><span style="display:flex;"><span><span style="color:#66d9ef">WHERE</span> ol_delivery_d <span style="color:#f92672">&gt;</span> <span style="color:#e6db74">&#39;2007-01-02 00:00:00.000000&#39;</span>
-</span></span><span style="display:flex;"><span><span style="color:#66d9ef">GROUP</span> <span style="color:#66d9ef">BY</span> ol_number
-</span></span><span style="display:flex;"><span><span style="color:#66d9ef">ORDER</span> <span style="color:#66d9ef">BY</span> ol_number;
-</span></span><span style="display:flex;"><span>        
-</span></span><span style="display:flex;"><span> <span style="color:#75715e">-- query2 
-</span></span></span><span style="display:flex;"><span><span style="color:#66d9ef">SELECT</span> su_suppkey,
-</span></span><span style="display:flex;"><span>    su_name,
-</span></span><span style="display:flex;"><span>    n_name,
-</span></span><span style="display:flex;"><span>    i_id,
-</span></span><span style="display:flex;"><span>    i_name,
-</span></span><span style="display:flex;"><span>    su_address,
-</span></span><span style="display:flex;"><span>    su_phone,
-</span></span><span style="display:flex;"><span>    su_comment
-</span></span><span style="display:flex;"><span><span style="color:#66d9ef">FROM</span> item, supplier, stock, nation, region, 
-</span></span><span style="display:flex;"><span>    (<span style="color:#66d9ef">SELECT</span> s_i_id <span style="color:#66d9ef">AS</span> m_i_id,
-</span></span><span style="display:flex;"><span>        <span style="color:#66d9ef">MIN</span>(s_quantity) <span style="color:#66d9ef">AS</span> m_s_quantity
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">FROM</span> stock, supplier, nation, region
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">WHERE</span> <span style="color:#66d9ef">MOD</span>((s_w_id<span style="color:#f92672">*</span>s_i_id), <span style="color:#ae81ff">10000</span>) <span style="color:#f92672">=</span> su_suppkey
-</span></span><span style="display:flex;"><span>        <span style="color:#66d9ef">AND</span> su_nationkey <span style="color:#f92672">=</span> n_nationkey
-</span></span><span style="display:flex;"><span>        <span style="color:#66d9ef">AND</span> n_regionkey <span style="color:#f92672">=</span> r_regionkey
-</span></span><span style="display:flex;"><span>        <span style="color:#66d9ef">AND</span> r_name <span style="color:#66d9ef">LIKE</span> <span style="color:#e6db74">&#39;Europ%&#39;</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">GROUP</span> <span style="color:#66d9ef">BY</span> s_i_id) m
-</span></span><span style="display:flex;"><span><span style="color:#66d9ef">WHERE</span> i_id <span style="color:#f92672">=</span> s_i_id
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">AND</span> <span style="color:#66d9ef">MOD</span>((s_w_id <span style="color:#f92672">*</span> s_i_id), <span style="color:#ae81ff">10000</span>) <span style="color:#f92672">=</span> su_suppkey
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">AND</span> su_nationkey <span style="color:#f92672">=</span> n_nationkey
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">AND</span> n_regionkey <span style="color:#f92672">=</span> r_regionkey
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">AND</span> i_data <span style="color:#66d9ef">LIKE</span> <span style="color:#e6db74">&#39;%b&#39;</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">AND</span> r_name <span style="color:#66d9ef">LIKE</span> <span style="color:#e6db74">&#39;Europ%&#39;</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">AND</span> i_id<span style="color:#f92672">=</span>m_i_id
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">AND</span> s_quantity <span style="color:#f92672">=</span> m_s_quantity
-</span></span><span style="display:flex;"><span><span style="color:#66d9ef">ORDER</span> <span style="color:#66d9ef">BY</span> n_name, su_name, i_id;
-</span></span><span style="display:flex;"><span>        
-</span></span><span style="display:flex;"><span> <span style="color:#75715e">-- query3 
-</span></span></span><span style="display:flex;"><span><span style="color:#66d9ef">SELECT</span> ol_o_id,
-</span></span><span style="display:flex;"><span>    ol_w_id,
-</span></span><span style="display:flex;"><span>    ol_d_id,
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">sum</span>(ol_amount) <span style="color:#66d9ef">AS</span> revenue,
-</span></span><span style="display:flex;"><span>    o_entry_d
-</span></span><span style="display:flex;"><span><span style="color:#66d9ef">FROM</span> customer, new_order, oorder, order_line
-</span></span><span style="display:flex;"><span><span style="color:#66d9ef">WHERE</span> c_state <span style="color:#66d9ef">LIKE</span> <span style="color:#e6db74">&#39;A%&#39;</span>
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">AND</span> c_id <span style="color:#f92672">=</span> o_c_id
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">AND</span> c_w_id <span style="color:#f92672">=</span> o_w_id
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">AND</span> c_d_id <span style="color:#f92672">=</span> o_d_id
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">AND</span> no_w_id <span style="color:#f92672">=</span> o_w_id
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">AND</span> no_d_id <span style="color:#f92672">=</span> o_d_id
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">AND</span> no_o_id <span style="color:#f92672">=</span> o_id
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">AND</span> ol_w_id <span style="color:#f92672">=</span> o_w_id
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">AND</span> ol_d_id <span style="color:#f92672">=</span> o_d_id
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">AND</span> ol_o_id <span style="color:#f92672">=</span> o_id
-</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">AND</span> o_entry_d <span style="color:#f92672">&gt;</span> <span style="color:#e6db74">&#39;2007-01-02 00:00:00.000000&#39;</span>
-</span></span><span style="display:flex;"><span><span style="color:#66d9ef">GROUP</span> <span style="color:#66d9ef">BY</span> ol_o_id, ol_w_id, ol_d_id, o_entry_d
-</span></span><span style="display:flex;"><span><span style="color:#66d9ef">ORDER</span> <span style="color:#66d9ef">BY</span> revenue <span style="color:#66d9ef">DESC</span>, o_entry_d;
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-sql" data-lang="sql"><span style="display:flex"><span><span style="color:#75715e">-- query1 
+</span></span></span><span style="display:flex"><span><span style="color:#66d9ef">SELECT</span> ol_number,
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">sum</span>(ol_quantity) <span style="color:#66d9ef">AS</span> sum_qty,
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">sum</span>(ol_amount) <span style="color:#66d9ef">AS</span> sum_amount,
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">avg</span>(ol_quantity) <span style="color:#66d9ef">AS</span> avg_qty,
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">avg</span>(ol_amount) <span style="color:#66d9ef">AS</span> avg_amount,
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">count</span>(<span style="color:#f92672">*</span>) <span style="color:#66d9ef">AS</span> count_order
+</span></span><span style="display:flex"><span><span style="color:#66d9ef">FROM</span> order_line
+</span></span><span style="display:flex"><span><span style="color:#66d9ef">WHERE</span> ol_delivery_d <span style="color:#f92672">&gt;</span> <span style="color:#e6db74">&#39;2007-01-02 00:00:00.000000&#39;</span>
+</span></span><span style="display:flex"><span><span style="color:#66d9ef">GROUP</span> <span style="color:#66d9ef">BY</span> ol_number
+</span></span><span style="display:flex"><span><span style="color:#66d9ef">ORDER</span> <span style="color:#66d9ef">BY</span> ol_number;
+</span></span><span style="display:flex"><span>        
+</span></span><span style="display:flex"><span> <span style="color:#75715e">-- query2 
+</span></span></span><span style="display:flex"><span><span style="color:#66d9ef">SELECT</span> su_suppkey,
+</span></span><span style="display:flex"><span>    su_name,
+</span></span><span style="display:flex"><span>    n_name,
+</span></span><span style="display:flex"><span>    i_id,
+</span></span><span style="display:flex"><span>    i_name,
+</span></span><span style="display:flex"><span>    su_address,
+</span></span><span style="display:flex"><span>    su_phone,
+</span></span><span style="display:flex"><span>    su_comment
+</span></span><span style="display:flex"><span><span style="color:#66d9ef">FROM</span> item, supplier, stock, nation, region, 
+</span></span><span style="display:flex"><span>    (<span style="color:#66d9ef">SELECT</span> s_i_id <span style="color:#66d9ef">AS</span> m_i_id,
+</span></span><span style="display:flex"><span>        <span style="color:#66d9ef">MIN</span>(s_quantity) <span style="color:#66d9ef">AS</span> m_s_quantity
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">FROM</span> stock, supplier, nation, region
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">WHERE</span> <span style="color:#66d9ef">MOD</span>((s_w_id<span style="color:#f92672">*</span>s_i_id), <span style="color:#ae81ff">10000</span>) <span style="color:#f92672">=</span> su_suppkey
+</span></span><span style="display:flex"><span>        <span style="color:#66d9ef">AND</span> su_nationkey <span style="color:#f92672">=</span> n_nationkey
+</span></span><span style="display:flex"><span>        <span style="color:#66d9ef">AND</span> n_regionkey <span style="color:#f92672">=</span> r_regionkey
+</span></span><span style="display:flex"><span>        <span style="color:#66d9ef">AND</span> r_name <span style="color:#66d9ef">LIKE</span> <span style="color:#e6db74">&#39;Europ%&#39;</span>
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">GROUP</span> <span style="color:#66d9ef">BY</span> s_i_id) m
+</span></span><span style="display:flex"><span><span style="color:#66d9ef">WHERE</span> i_id <span style="color:#f92672">=</span> s_i_id
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">AND</span> <span style="color:#66d9ef">MOD</span>((s_w_id <span style="color:#f92672">*</span> s_i_id), <span style="color:#ae81ff">10000</span>) <span style="color:#f92672">=</span> su_suppkey
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">AND</span> su_nationkey <span style="color:#f92672">=</span> n_nationkey
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">AND</span> n_regionkey <span style="color:#f92672">=</span> r_regionkey
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">AND</span> i_data <span style="color:#66d9ef">LIKE</span> <span style="color:#e6db74">&#39;%b&#39;</span>
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">AND</span> r_name <span style="color:#66d9ef">LIKE</span> <span style="color:#e6db74">&#39;Europ%&#39;</span>
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">AND</span> i_id<span style="color:#f92672">=</span>m_i_id
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">AND</span> s_quantity <span style="color:#f92672">=</span> m_s_quantity
+</span></span><span style="display:flex"><span><span style="color:#66d9ef">ORDER</span> <span style="color:#66d9ef">BY</span> n_name, su_name, i_id;
+</span></span><span style="display:flex"><span>        
+</span></span><span style="display:flex"><span> <span style="color:#75715e">-- query3 
+</span></span></span><span style="display:flex"><span><span style="color:#66d9ef">SELECT</span> ol_o_id,
+</span></span><span style="display:flex"><span>    ol_w_id,
+</span></span><span style="display:flex"><span>    ol_d_id,
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">sum</span>(ol_amount) <span style="color:#66d9ef">AS</span> revenue,
+</span></span><span style="display:flex"><span>    o_entry_d
+</span></span><span style="display:flex"><span><span style="color:#66d9ef">FROM</span> customer, new_order, oorder, order_line
+</span></span><span style="display:flex"><span><span style="color:#66d9ef">WHERE</span> c_state <span style="color:#66d9ef">LIKE</span> <span style="color:#e6db74">&#39;A%&#39;</span>
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">AND</span> c_id <span style="color:#f92672">=</span> o_c_id
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">AND</span> c_w_id <span style="color:#f92672">=</span> o_w_id
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">AND</span> c_d_id <span style="color:#f92672">=</span> o_d_id
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">AND</span> no_w_id <span style="color:#f92672">=</span> o_w_id
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">AND</span> no_d_id <span style="color:#f92672">=</span> o_d_id
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">AND</span> no_o_id <span style="color:#f92672">=</span> o_id
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">AND</span> ol_w_id <span style="color:#f92672">=</span> o_w_id
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">AND</span> ol_d_id <span style="color:#f92672">=</span> o_d_id
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">AND</span> ol_o_id <span style="color:#f92672">=</span> o_id
+</span></span><span style="display:flex"><span>    <span style="color:#66d9ef">AND</span> o_entry_d <span style="color:#f92672">&gt;</span> <span style="color:#e6db74">&#39;2007-01-02 00:00:00.000000&#39;</span>
+</span></span><span style="display:flex"><span><span style="color:#66d9ef">GROUP</span> <span style="color:#66d9ef">BY</span> ol_o_id, ol_w_id, ol_d_id, o_entry_d
+</span></span><span style="display:flex"><span><span style="color:#66d9ef">ORDER</span> <span style="color:#66d9ef">BY</span> revenue <span style="color:#66d9ef">DESC</span>, o_entry_d;
 </span></span></code></pre></div><h2 id="test-results">Test results</h2>
 <h3 id="static-result">Static result</h3>
 <p><img src="../images/chbenchmark/arctic-iceberg-100-warehouse-static-performence.png" alt="arctic iceberg static performence"></p>
