@@ -28,31 +28,43 @@ public class CommonUtil {
   private static final Logger LOG = LoggerFactory.getLogger(CommonUtil.class);
 
   /**
-   * @param addresses support type 127.0.0.1:2181/ddd,host2:2181,host3:2181/service or
-   *     music-hbase64.jd.163.org,music-hbase65.jd.163.org,
+   * @param addresses support type 127.0.0.1:2181/ddd,host2:2181,host3:2181/service,
+   *     [::1]:2181/service or music-hbase64.jd.163.org,music-hbase65.jd.163.org,
    *     music-hbase66.jd.163.org/hbase-music-feature-jd
    * @return true if success
    */
   public static boolean telnetOrPing(String addresses) {
     String[] split = addresses.split(",");
     for (String address : split) {
-      String[] info = address.split(":");
-      if (info.length < 2) {
-        String[] ip = info[0].split("/");
+      String host;
+      String portAndPath;
+      int bracketEnd = address.startsWith("[") ? address.indexOf(']') : -1;
+      if (bracketEnd > 0) {
+        // bracketed IPv6 address, e.g. [::1]:2181/service
+        host = address.substring(1, bracketEnd);
+        String rest = address.substring(bracketEnd + 1);
+        portAndPath = rest.startsWith(":") ? rest.substring(1) : null;
+      } else {
+        String[] info = address.split(":");
+        host = info[0];
+        portAndPath = info.length < 2 ? null : info[1];
+      }
+      if (portAndPath == null) {
+        String[] ip = host.split("/");
         if (ping(ip[0])) {
           return true;
         } else {
           continue;
         }
       }
-      String[] portSplit = info[1].split("/");
+      String[] portSplit = portAndPath.split("/");
       int port;
       try {
         port = Integer.parseInt(portSplit[0]);
       } catch (NumberFormatException e) {
         throw new IllegalArgumentException(portSplit[0] + " is not port");
       }
-      if (telnet(info[0], port)) {
+      if (telnet(host, port)) {
         return true;
       }
     }

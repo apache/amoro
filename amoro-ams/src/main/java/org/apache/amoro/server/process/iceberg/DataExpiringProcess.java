@@ -27,7 +27,6 @@ import org.apache.amoro.process.ExecuteEngine;
 import org.apache.amoro.process.LocalProcess;
 import org.apache.amoro.process.TableProcess;
 import org.apache.amoro.server.optimizing.maintainer.TableMaintainerFactory;
-import org.apache.amoro.server.table.DefaultTableRuntime;
 import org.apache.amoro.shade.guava32.com.google.common.collect.Maps;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -56,9 +55,6 @@ public class DataExpiringProcess extends TableProcess implements LocalProcess {
       AmoroTable<?> amoroTable = tableRuntime.loadTable();
       TableMaintainer tableMaintainer = TableMaintainerFactory.create(amoroTable, tableRuntime);
       summary = tableMaintainer.expireData();
-      tableRuntime.updateState(
-          DefaultTableRuntime.CLEANUP_STATE_KEY,
-          cleanUp -> cleanUp.setLastDataExpiringTime(System.currentTimeMillis()));
     } catch (Throwable t) {
       LOG.error("unexpected expire data error of table {}", tableRuntime.getTableIdentifier(), t);
       throw new RuntimeException(t);

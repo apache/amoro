@@ -127,6 +127,15 @@ public class ProcessService extends PersistentBase {
   }
 
   /**
+   * Await worker termination after {@link #dispose()}, without initiating shutdown or cancellation.
+   * Tests use this to keep persistence available until completion callbacks have returned.
+   */
+  @VisibleForTesting
+  public boolean awaitTermination(long timeout, TimeUnit unit) throws InterruptedException {
+    return processExecutionPool.awaitTermination(timeout, unit);
+  }
+
+  /**
    * Find the scheduler that supports the given table format for the specified action.
    *
    * @param actionName action name
@@ -341,7 +350,7 @@ public class ProcessService extends PersistentBase {
    * @param process table process
    */
   private void executeOrTraceProcess(TableProcessStore store, TableProcess process) {
-    if (!isExecutable(store)) {
+    if (DefaultTableProcessStore.isCancellationRequested(store)) {
       LOG.info(
           "Table process {} with identifier {} may have been in canceling or canceled, cancel execute process.",
           store.getProcessId(),
@@ -370,6 +379,7 @@ public class ProcessService extends PersistentBase {
           boolean retryScheduled = false;
           if (scheduler != null
               && store.getStatus() == ProcessStatus.FAILED
+              && !DefaultTableProcessStore.isCancellationRequested(store)
               && store.getRetryNumber() < ActionCoordinatorScheduler.PROCESS_MAX_RETRY_NUMBER
               && process.getTableRuntime() != null) {
             // Only resubmit when the retry transition is accepted; resubmitting a process whose
@@ -409,47 +419,39 @@ public class ProcessService extends PersistentBase {
         store.getProcessId());
   }
 
-  /**
-   * Cancel the given process and untrack it.
-   *
-   * @param process table process
-   */
+  /** Cancel the given process and untrack it on table removal. */
   private void cancelProcess(TableProcessStore store, TableProcess process) {
-
-    store.tryTransitState(
-        ProcessStatus.CANCELED,
-        ProcessEvent.CANCEL_REQUESTED,
-        store.getExternalProcessIdentifier(),
-        "Gracefully Canceled.",
-        process.getProcessParameters(),
-        process.getSummary());
+    // Read the plugin outside the transition lock. The engine ID can be assigned mid-attempt
+    // or be empty on both sides of a retry, so it cannot identify the attempt.
+    int summaryRetryNumber = store.getRetryNumber();
+    Map<String, String> summary = null;
+    try {
+      summary = process.getSummary();
+    } catch (RuntimeException e) {
+      LOG.warn("Cannot read summary when canceling table process {}", store.getProcessId(), e);
+    }
+    try {
+      DefaultTableProcessStore.cancelOnTableRemoval(store, summaryRetryNumber, summary);
+    } catch (RuntimeException e) {
+      LOG.error("Failed to persist cancellation of table process {}", store.getProcessId(), e);
+    }
+    // A terminal status can reflect a polling failure while the engine still runs.
     untrackTableProcessInstance(
         process.getTableRuntime().getTableIdentifier(), store.getProcessId());
+    cancelExecution(store, process);
+  }
 
+  private void cancelExecution(TableProcessStore store, TableProcess process) {
     ExecuteEngine executeEngine = executeEngines.get(store.getExecutionEngine());
 
-    if (executeEngine != null) {
-      executeEngine.tryCancelTableProcess(process, store.getExternalProcessIdentifier());
+    String externalIdentifier = store.getExternalProcessIdentifier();
+    if (executeEngine != null && externalIdentifier != null && !externalIdentifier.isEmpty()) {
+      executeEngine.tryCancelTableProcess(process, externalIdentifier);
       LOG.info(
           "Cancel table process {} in engine {}, process id:{}",
           process,
           executeEngine.name(),
           store.getProcessId());
-    }
-  }
-
-  /**
-   * Whether the process can be executed.
-   *
-   * @param process table process
-   * @return true if executable
-   */
-  private boolean isExecutable(TableProcessStore process) {
-    if (process.getStatus() == ProcessStatus.CANCELING
-        || process.getStatus() == ProcessStatus.CANCELED) {
-      return false;
-    } else {
-      return true;
     }
   }
 
