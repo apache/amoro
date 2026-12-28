@@ -81,16 +81,30 @@ public abstract class AbstractPartitionPlan implements PartitionEvaluator {
   protected final Map<DataFile, List<ContentFile<?>>> rewritePosDataFiles = Maps.newHashMap();
 
   /**
-   * BiMap mapping each delete file to a unique integer index. Used only when {@link
-   * OptimizingConfig#isUseRoaringBitmapInPlanning()} is enabled, so that delete-file references can
-   * be stored as compact {@link RoaringBitmap} indices instead of duplicated lists.
+   * Minimum number of delete files an entry must reference to opt into the bitmap track. A small
+   * {@link RoaringBitmap} is larger than a short reference list: its skeleton (bitmap, key array
+   * and container, about 144 bytes on a compressed-oops JVM once a value is added) exceeds a list
+   * holding only a few references, while each indexed delete costs only half of a list reference,
+   * so a bitmap breaks even at roughly 48 references. Since a data file's applicable deletes follow
+   * its sequence order, indices assigned on first encounter cluster in a few buckets as well.
+   * Entries below this threshold keep the list form, so bitmap planning never increases the
+   * per-entry memory footprint.
+   */
+  private static final int MIN_DELETES_FOR_BITMAP_INDEX = 64;
+
+  /**
+   * BiMap mapping each delete file to a unique integer index. Used only for entries that opt into
+   * the bitmap track, so that delete-file references can be stored as compact {@link RoaringBitmap}
+   * indices instead of duplicated lists.
    */
   protected final BiMap<ContentFile<?>, Integer> deleteFileIndex = HashBiMap.create();
 
   /**
    * Bitmap-based counterparts of {@link #rewriteDataFiles}, {@link #undersizedSegmentFiles} and
-   * {@link #rewritePosDataFiles}. When RoaringBitmap planning is enabled, delete files are stored
-   * as {@link RoaringBitmap} indices here to reduce memory usage for tables with many delete files.
+   * {@link #rewritePosDataFiles}. When bitmap planning is enabled, entries referencing at least
+   * {@link #MIN_DELETES_FOR_BITMAP_INDEX} delete files are stored here as {@link RoaringBitmap}
+   * indices to reduce memory usage for tables with many delete files; lighter entries stay in the
+   * list maps above.
    */
   protected final Map<DataFile, RoaringBitmap> rewriteDataFilesBitmap = Maps.newHashMap();
 
@@ -191,13 +205,19 @@ public abstract class AbstractPartitionPlan implements PartitionEvaluator {
     deletes.stream().map(delete -> delete.path().toString()).forEach(reservedDeleteFiles::add);
   }
 
+  /** Whether the given deletes should be stored as bitmap indices instead of the original list. */
+  private boolean shouldIndexDeletes(List<ContentFile<?>> deletes) {
+    return config.isUseRoaringBitmapInPlanning() && deletes.size() >= MIN_DELETES_FOR_BITMAP_INDEX;
+  }
+
   /**
-   * Registers a data file for rewriting with its delete files. The deletes are stored either as the
-   * original list or as {@link RoaringBitmap} indices, depending on {@link
-   * OptimizingConfig#isUseRoaringBitmapInPlanning()}.
+   * Registers a data file for rewriting with its delete files. When bitmap planning is enabled,
+   * entries referencing at least {@link #MIN_DELETES_FOR_BITMAP_INDEX} delete files are stored as
+   * {@link RoaringBitmap} indices; all other entries, and all entries when bitmap planning is
+   * disabled, keep the original list.
    */
   protected void putRewriteDataFile(DataFile dataFile, List<ContentFile<?>> deletes) {
-    if (config.isUseRoaringBitmapInPlanning()) {
+    if (shouldIndexDeletes(deletes)) {
       rewriteDataFilesBitmap.put(dataFile, getIndexFromDeletes(deletes));
     } else {
       rewriteDataFiles.put(dataFile, deletes);
@@ -209,7 +229,7 @@ public abstract class AbstractPartitionPlan implements PartitionEvaluator {
    * rule as {@link #putRewriteDataFile(DataFile, List)}.
    */
   protected void putUndersizedSegmentFile(DataFile dataFile, List<ContentFile<?>> deletes) {
-    if (config.isUseRoaringBitmapInPlanning()) {
+    if (shouldIndexDeletes(deletes)) {
       undersizedSegmentFilesBitmap.put(dataFile, getIndexFromDeletes(deletes));
     } else {
       undersizedSegmentFiles.put(dataFile, deletes);
@@ -221,7 +241,7 @@ public abstract class AbstractPartitionPlan implements PartitionEvaluator {
    * dual-track storage rule as {@link #putRewriteDataFile(DataFile, List)}.
    */
   protected void putRewritePosDataFile(DataFile dataFile, List<ContentFile<?>> deletes) {
-    if (config.isUseRoaringBitmapInPlanning()) {
+    if (shouldIndexDeletes(deletes)) {
       rewritePosDataFilesBitmap.put(dataFile, getIndexFromDeletes(deletes));
     } else {
       rewritePosDataFiles.put(dataFile, deletes);
@@ -229,54 +249,43 @@ public abstract class AbstractPartitionPlan implements PartitionEvaluator {
   }
 
   /**
-   * Removes rewrite data files matching the predicate from the plan, regardless of the underlying
-   * storage. Subclasses must use this instead of touching the rewrite maps directly, so that the
-   * RoaringBitmap-based counterparts stay consistent.
+   * Removes rewrite data files matching the predicate from the plan, from both the list track and
+   * the bitmap track. Subclasses must use this instead of touching the rewrite maps directly, so
+   * that the RoaringBitmap-based counterparts stay consistent.
    */
   protected void removeRewriteDataFilesIf(Predicate<DataFile> predicate) {
-    if (config.isUseRoaringBitmapInPlanning()) {
-      rewriteDataFilesBitmap.keySet().removeIf(predicate);
-    } else {
-      rewriteDataFiles.keySet().removeIf(predicate);
-    }
+    rewriteDataFiles.keySet().removeIf(predicate);
+    rewriteDataFilesBitmap.keySet().removeIf(predicate);
   }
 
   /**
-   * Removes rewrite-position data files matching the predicate from the plan, regardless of the
-   * underlying storage, with the same dual-track rule as {@link #removeRewriteDataFilesIf}.
+   * Removes rewrite-position data files matching the predicate from the plan, from both the list
+   * track and the bitmap track, with the same dual-track rule as {@link
+   * #removeRewriteDataFilesIf(Predicate)}.
    */
   protected void removeRewritePosDataFilesIf(Predicate<DataFile> predicate) {
-    if (config.isUseRoaringBitmapInPlanning()) {
-      rewritePosDataFilesBitmap.keySet().removeIf(predicate);
-    } else {
-      rewritePosDataFiles.keySet().removeIf(predicate);
-    }
+    rewritePosDataFiles.keySet().removeIf(predicate);
+    rewritePosDataFilesBitmap.keySet().removeIf(predicate);
   }
 
   /**
-   * Iterates over undersized segment files with their delete files. When RoaringBitmap planning is
-   * enabled, the bitmap indices are converted back to delete files for the consumer.
+   * Iterates over undersized segment files with their delete files, covering both tracks. Bitmap
+   * indices are converted back to delete files for the consumer.
    */
   protected void forEachUndersizedSegmentFile(BiConsumer<DataFile, List<ContentFile<?>>> action) {
-    if (config.isUseRoaringBitmapInPlanning()) {
-      undersizedSegmentFilesBitmap.forEach(
-          (dataFile, deleteBitmap) -> action.accept(dataFile, getDeletesFromIndex(deleteBitmap)));
-    } else {
-      undersizedSegmentFiles.forEach(action);
-    }
+    undersizedSegmentFiles.forEach(action);
+    undersizedSegmentFilesBitmap.forEach(
+        (dataFile, deleteBitmap) -> action.accept(dataFile, getDeletesFromIndex(deleteBitmap)));
   }
 
   /**
-   * Iterates over rewrite data files with their delete files, with the same dual-track rule as
-   * {@link #forEachUndersizedSegmentFile(BiConsumer)}.
+   * Iterates over rewrite data files with their delete files, covering both tracks, with the same
+   * dual-track rule as {@link #forEachUndersizedSegmentFile(BiConsumer)}.
    */
   protected void forEachRewriteDataFile(BiConsumer<DataFile, List<ContentFile<?>>> action) {
-    if (config.isUseRoaringBitmapInPlanning()) {
-      rewriteDataFilesBitmap.forEach(
-          (dataFile, deleteBitmap) -> action.accept(dataFile, getDeletesFromIndex(deleteBitmap)));
-    } else {
-      rewriteDataFiles.forEach(action);
-    }
+    rewriteDataFiles.forEach(action);
+    rewriteDataFilesBitmap.forEach(
+        (dataFile, deleteBitmap) -> action.accept(dataFile, getDeletesFromIndex(deleteBitmap)));
   }
 
   /**
@@ -284,12 +293,9 @@ public abstract class AbstractPartitionPlan implements PartitionEvaluator {
    * rule as {@link #forEachUndersizedSegmentFile(BiConsumer)}.
    */
   protected void forEachRewritePosDataFile(BiConsumer<DataFile, List<ContentFile<?>>> action) {
-    if (config.isUseRoaringBitmapInPlanning()) {
-      rewritePosDataFilesBitmap.forEach(
-          (dataFile, deleteBitmap) -> action.accept(dataFile, getDeletesFromIndex(deleteBitmap)));
-    } else {
-      rewritePosDataFiles.forEach(action);
-    }
+    rewritePosDataFiles.forEach(action);
+    rewritePosDataFilesBitmap.forEach(
+        (dataFile, deleteBitmap) -> action.accept(dataFile, getDeletesFromIndex(deleteBitmap)));
   }
 
   /**
