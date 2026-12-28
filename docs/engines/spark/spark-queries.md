@@ -37,6 +37,32 @@ SELECT * FROM mixed_catalog.db.sample
 
 The Mixed-Format connector will merge the data from `BaseStore` and `ChangeStore`.
 
+### Query on base store
+
+Use `.base` to read the BaseStore of a Mixed-Format table without merging changes from the ChangeStore.
+For a table without primary keys, `.base` reads the same data as the table itself.
+
+```sql
+SELECT * FROM mixed_catalog.db.sample.base;
+```
+
+The base store is read-only. Insert, overwrite, delete, update, merge and table changes must target the
+parent table instead. Base-store results can be less recent than a merge-on-read query when changes
+have not yet been optimized into the base store.
+
+Use a retained base-store snapshot to query historical data and its schema:
+
+```sql
+-- Replace the snapshot ID with one retained by this base store.
+SELECT * FROM mixed_catalog.db.sample.base VERSION AS OF 1234567890;
+SELECT * FROM mixed_catalog.db.sample.base TIMESTAMP AS OF '2026-01-01 12:00:00';
+```
+
+`VERSION AS OF` accepts a numeric base-store snapshot ID. A timestamp selects the latest retained
+base-store snapshot at or before that time. A missing snapshot or a timestamp before all retained
+snapshots fails instead of reading current data. These queries describe the base store only; they do
+not reconstruct a historical merge of the BaseStore and ChangeStore.
+
 ### Query on change store
 
 For a Mixed-Format table with primary keys. you can query on `ChangeStore` by `.change`.
@@ -73,4 +99,11 @@ And visit the `ChangeStore` by `.change`.
 ```scala
 val df = spark.read.table("mixed_catalog.db.sample.change")
 df.count
+```
+
+You can also read the current BaseStore by `.base`:
+
+```scala
+val base = spark.read.table("mixed_catalog.db.sample.base")
+base.count
 ```
