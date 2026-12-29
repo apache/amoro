@@ -707,10 +707,16 @@ Refer to the documentation at <a href="https://paimon.apache.org/docs/master/eng
 for more information.</p>
 <h1 id="mixed-format">Mixed Format</h1>
 <p>To use Amoro in a Spark shell, use the &ndash;packages option:</p>
-<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-bash" data-lang="bash"><span style="display:flex"><span>spark-shell --packages org.apache.amoro:amoro-mixed-spark-3.3-runtime:0.7.0
-</span></span></code></pre></div><blockquote>
-<p>If you want to include the connector in your Spark installation, add the <code>amoro-mixed-spark-3.3-runtime</code> Jar to
-Spark&rsquo;s <code>jars</code> folder.</p>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-bash" data-lang="bash"><span style="display:flex"><span>spark-shell --packages <span style="color:#e6db74">&#34;org.apache.amoro:amoro-format-mixed-spark-runtime-3.5_2.12:</span><span style="color:#e6db74">${</span>AMORO_VERSION<span style="color:#e6db74">}</span><span style="color:#e6db74">&#34;</span>
+</span></span></code></pre></div><p>Set <code>AMORO_VERSION</code> to the version of Amoro you use. The example uses Spark 3.5 with Scala 2.12;
+select the runtime JAR that matches your Spark and Scala versions, or add it to Spark&rsquo;s <code>jars</code> folder.</p>
+<blockquote>
+<p>On Spark 3.5 with Iceberg 1.10.2, loading both <code>MixedFormatSparkExtensions</code> and
+<code>IcebergSparkSessionExtensions</code> in the same session can cause <code>UPDATE</code> on
+mixed-format tables to fail during analysis with <code>scala.MatchError</code>. Use only
+<code>org.apache.amoro.spark.MixedFormatSparkExtensions</code> in sessions that write to mixed-format tables.
+Use a separate Spark application if the native Iceberg extension is needed. See
+<a href="https://github.com/apache/iceberg/issues/18449">apache/iceberg#18449</a>.</p>
 </blockquote>
 <h2 id="adding-catalogs">Adding catalogs</h2>
 <pre tabindex="0"><code>${SPARK_HOME}/bin/spark-sql \

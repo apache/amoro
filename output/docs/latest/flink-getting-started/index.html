@@ -718,20 +718,21 @@ for more information.</p>
 <li><code>Flink Lookup Join</code> performs real-time read of Amoro table data for association calculation through Apache Flink Temporal Join grammar.</li>
 </ul>
 <p>The Amoro project can be self-compiled to obtain the runtime jar.</p>
-<p><code>./mvnw clean package -pl ':amoro-mixed-flink-runtime-1.18' -am -DskipTests</code></p>
-<p>The Flink Runtime Jar is located in the <code>amoro-format-mixed/amoro-mixed-flink/v1.18/amoro-mixed-flink-runtime-1.18/target</code> directory.</p>
+<p><code>./mvnw clean package -pl amoro-format-mixed/amoro-mixed-flink/v1.20/amoro-mixed-flink-runtime-1.20 -am -DskipTests</code></p>
+<p>The Flink Runtime Jar is located in the <code>amoro-format-mixed/amoro-mixed-flink/v1.20/amoro-mixed-flink-runtime-1.20/target</code> directory.</p>
 <h2 id="environment-preparation">Environment preparation</h2>
 <p>Use Hadoop 3 client libraries; Hadoop 2 is no longer supported. Remove any existing Hadoop 2 uber JAR from Flink&rsquo;s <code>lib</code> directory before adding the Hadoop 3 JARs.</p>
-<p>Download Flink and related dependencies, and download Flink 1.18/1.19/1.20 as needed. Taking Flink 1.18 as an example:</p>
+<p>Download Flink 1.19 or 1.20 and its dependencies. The example uses Flink 1.20:</p>
 <div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-shell" data-lang="shell"><span style="display:flex"><span><span style="color:#75715e"># Replace version value with the latest Amoro version if needed</span>
 </span></span><span style="display:flex"><span>AMORO_VERSION<span style="color:#f92672">=</span>0.9.0-incubating
-</span></span><span style="display:flex"><span>FLINK_VERSION<span style="color:#f92672">=</span>1.18.1
-</span></span><span style="display:flex"><span>FLINK_MAJOR_VERSION<span style="color:#f92672">=</span>1.18
+</span></span><span style="display:flex"><span>FLINK_VERSION<span style="color:#f92672">=</span>1.20.3
+</span></span><span style="display:flex"><span>FLINK_MAJOR_VERSION<span style="color:#f92672">=</span>1.20
 </span></span><span style="display:flex"><span>HADOOP_VERSION<span style="color:#f92672">=</span>3.4.3
-</span></span><span style="display:flex"><span>APACHE_FLINK_URL<span style="color:#f92672">=</span>archive.apache.org/dist/flink
+</span></span><span style="display:flex"><span>APACHE_FLINK_URL<span style="color:#f92672">=</span>https://archive.apache.org/dist/flink
 </span></span><span style="display:flex"><span>MAVEN_URL<span style="color:#f92672">=</span>https://repo1.maven.org/maven2
 </span></span><span style="display:flex"><span>HADOOP_URL<span style="color:#f92672">=</span><span style="color:#e6db74">${</span>MAVEN_URL<span style="color:#e6db74">}</span>/org/apache/hadoop
 </span></span><span style="display:flex"><span>AMORO_CONNECTOR_URL<span style="color:#f92672">=</span><span style="color:#e6db74">${</span>MAVEN_URL<span style="color:#e6db74">}</span>/org/apache/amoro
+</span></span><span style="display:flex"><span>AMORO_CONNECTOR_ARTIFACT<span style="color:#f92672">=</span>amoro-format-mixed-flink-runtime-<span style="color:#e6db74">${</span>FLINK_MAJOR_VERSION<span style="color:#e6db74">}</span>
 </span></span><span style="display:flex"><span>
 </span></span><span style="display:flex"><span><span style="color:#75715e"># Download FLink binary package</span>
 </span></span><span style="display:flex"><span>wget <span style="color:#e6db74">${</span>APACHE_FLINK_URL<span style="color:#e6db74">}</span>/flink-<span style="color:#e6db74">${</span>FLINK_VERSION<span style="color:#e6db74">}</span>/flink-<span style="color:#e6db74">${</span>FLINK_VERSION<span style="color:#e6db74">}</span>-bin-scala_2.12.tgz
@@ -743,14 +744,13 @@ for more information.</p>
 </span></span><span style="display:flex"><span>wget <span style="color:#e6db74">${</span>HADOOP_URL<span style="color:#e6db74">}</span>/hadoop-client-api/<span style="color:#e6db74">${</span>HADOOP_VERSION<span style="color:#e6db74">}</span>/hadoop-client-api-<span style="color:#e6db74">${</span>HADOOP_VERSION<span style="color:#e6db74">}</span>.jar
 </span></span><span style="display:flex"><span>wget <span style="color:#e6db74">${</span>HADOOP_URL<span style="color:#e6db74">}</span>/hadoop-client-runtime/<span style="color:#e6db74">${</span>HADOOP_VERSION<span style="color:#e6db74">}</span>/hadoop-client-runtime-<span style="color:#e6db74">${</span>HADOOP_VERSION<span style="color:#e6db74">}</span>.jar
 </span></span><span style="display:flex"><span><span style="color:#75715e"># Download Flink Amoro Connector</span>
-</span></span><span style="display:flex"><span>wget <span style="color:#e6db74">${</span>AMORO_CONNECTOR_URL<span style="color:#e6db74">}</span>/amoro-mixed-format-flink-runtime-<span style="color:#e6db74">${</span>FLINK_MAJOR_VERSION<span style="color:#e6db74">}</span>/<span style="color:#e6db74">${</span>AMORO_VERSION<span style="color:#e6db74">}</span>/amoro-mixed-format-flink-runtime-<span style="color:#e6db74">${</span>FLINK_MAJOR_VERSION<span style="color:#e6db74">}</span>-<span style="color:#e6db74">${</span>AMORO_VERSION<span style="color:#e6db74">}</span>.jar
+</span></span><span style="display:flex"><span>wget <span style="color:#e6db74">${</span>AMORO_CONNECTOR_URL<span style="color:#e6db74">}</span>/<span style="color:#e6db74">${</span>AMORO_CONNECTOR_ARTIFACT<span style="color:#e6db74">}</span>/<span style="color:#e6db74">${</span>AMORO_VERSION<span style="color:#e6db74">}</span>/<span style="color:#e6db74">${</span>AMORO_CONNECTOR_ARTIFACT<span style="color:#e6db74">}</span>-<span style="color:#e6db74">${</span>AMORO_VERSION<span style="color:#e6db74">}</span>.jar
 </span></span><span style="display:flex"><span>
 </span></span><span style="display:flex"><span><span style="color:#75715e"># Copy the necessary JAR files to the lib directory</span>
 </span></span><span style="display:flex"><span>mv hadoop-client-api-<span style="color:#e6db74">${</span>HADOOP_VERSION<span style="color:#e6db74">}</span>.jar hadoop-client-runtime-<span style="color:#e6db74">${</span>HADOOP_VERSION<span style="color:#e6db74">}</span>.jar lib
-</span></span><span style="display:flex"><span>mv amoro-mixed-format-flink-runtime-<span style="color:#e6db74">${</span>FLINK_MAJOR_VERSION<span style="color:#e6db74">}</span>-<span style="color:#e6db74">${</span>AMORO_VERSION<span style="color:#e6db74">}</span>.jar lib
-</span></span></code></pre></div><p>Modify Flink related configuration files:</p>
-<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-shell" data-lang="shell"><span style="display:flex"><span>cd flink-1.18.1
-</span></span><span style="display:flex"><span>vim conf/flink-conf.yaml
+</span></span><span style="display:flex"><span>mv <span style="color:#e6db74">${</span>AMORO_CONNECTOR_ARTIFACT<span style="color:#e6db74">}</span>-<span style="color:#e6db74">${</span>AMORO_VERSION<span style="color:#e6db74">}</span>.jar lib
+</span></span></code></pre></div><p>From the Flink directory, open the configuration file:</p>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-shell" data-lang="shell"><span style="display:flex"><span>vim conf/config.yaml
 </span></span></code></pre></div><p>Modify the following settings:</p>
 <div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-yaml" data-lang="yaml"><span style="display:flex"><span><span style="color:#75715e"># Increase the number of slots to run two streaming tasks simultaneously</span>
 </span></span><span style="display:flex"><span><span style="color:#f92672">taskmanager.numberOfTaskSlots</span>: <span style="color:#ae81ff">4</span>
@@ -769,11 +769,17 @@ for more information.</p>
 </ol>
 <h2 id="frequently-asked-questions">Frequently Asked Questions</h2>
 <p><strong>1. Data written to Amoro table is not visible</strong></p>
-<p>You need to enable Flink checkpoint and modify the <a href="https://nightlies.apache.org/flink/flink-docs-release-1.12/deployment/config.html#execution-checkpointing-interval">Flink checkpoint configuration</a> in Flink conf. The data will only be committed during checkpoint.</p>
+<p>You need to enable Flink checkpointing and set the <a href="https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/deployment/config/#execution-checkpointing-interval">checkpoint interval</a> in the Flink configuration. Data is committed during checkpoints.</p>
 <p><strong>2. When using Flink SQL-Client to read Amoro tables with write.upsert feature enabled, there are still duplicate primary key data</strong></p>
 <p>The query results obtained through Flink SQL-Client cannot provide MOR semantics based on primary keys. If you need to obtain merged results through Flink engine queries, you can write the content of Amoro tables to a MySQL table through JDBC connector for viewing.</p>
-<p><strong>3. When writing to Amoro tables with write.upsert feature enabled through SQL-Client under Flink 1.18, there are still duplicate primary key data</strong></p>
+<p><strong>3. When writing to Amoro tables with write.upsert enabled through SQL-Client, duplicate primary key data may appear</strong></p>
 <p>You need to execute the command <code>set table.exec.sink.upsert-materialize = none</code> in SQL-Client to turn off the upsert materialize operator generated upsert view. This operator will affect the AmoroWriter&rsquo;s generation of delete data when the write.upsert feature is enabled, causing duplicate primary key data to not be merged.</p>
+<h2 id="upgrading-mixed-format-streaming-jobs">Upgrading mixed-format streaming jobs</h2>
+<p>The Iceberg 1.10.2 upgrade may change the Java-serialized <code>DataFile</code> and <code>PartitionSpec</code> objects in
+mixed-format source state. Do not assume that checkpoints or savepoints from an older connector can
+be restored. Test the restore before upgrading production jobs. If restore fails, keep the old
+connector and savepoint available, and plan a restart from a verified source position to avoid
+skipping or replaying records.</p>
 </div>
                 
                     
@@ -804,6 +810,7 @@ for more information.</p>
       </ul>
     </li>
     <li><a href="#frequently-asked-questions">Frequently Asked Questions</a></li>
+    <li><a href="#upgrading-mixed-format-streaming-jobs">Upgrading mixed-format streaming jobs</a></li>
   </ul>
 </nav>
     </div>

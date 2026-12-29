@@ -703,7 +703,7 @@
 <h3 id="iceberg-format">Iceberg format</h3>
 <p>The following example will show how <a href="https://nightlies.apache.org/flink/flink-cdc-docs-release-3.1/docs/">MySQL CDC</a> data is written to an Iceberg table.</p>
 <p><strong>Requirements</strong></p>
-<p>Please add <a href="https://mvnrepository.com/artifact/org.apache.flink/flink-connector-mysql-cdc">Flink SQL Connector MySQL CDC</a> and <a href="https://repo1.maven.org/maven2/org/apache/iceberg/iceberg-flink-1.18/1.8.1/iceberg-flink-1.18-1.8.1.jar">Iceberg</a> Jars to the lib directory of the Flink engine package.</p>
+<p>Please add <a href="https://mvnrepository.com/artifact/org.apache.flink/flink-connector-mysql-cdc">Flink SQL Connector MySQL CDC</a> and the matching Iceberg 1.10.2 Flink binding (for example, <a href="https://repo1.maven.org/maven2/org/apache/iceberg/iceberg-flink-1.20/1.10.2/iceberg-flink-1.20-1.10.2.jar">iceberg-flink-1.20</a>) to the lib directory of the Flink engine package.</p>
 <div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-sql" data-lang="sql"><span style="display:flex"><span><span style="color:#66d9ef">CREATE</span> <span style="color:#66d9ef">TABLE</span> products (
 </span></span><span style="display:flex"><span>    id INT,
 </span></span><span style="display:flex"><span>    name STRING,
@@ -770,9 +770,9 @@
 <h3 id="iceberg-format-1">Iceberg format</h3>
 <p>The following example will show how to write CDC data from multiple MySQL tables into the corresponding Iceberg table.</p>
 <p><strong>Requirements</strong></p>
-<p>Please add <a href="https://mvnrepository.com/artifact/org.apache.flink/flink-connector-mysql-cdc/3.1.1">Flink Connector MySQL CDC</a>
-and <a href="https://mvnrepository.com/artifact/org.apache.iceberg/iceberg-flink-1.18/1.8.1">Iceberg</a> dependencies to your
-Maven project&rsquo;s pom.xml file.</p>
+<p>Add the <a href="https://mvnrepository.com/artifact/org.apache.flink/flink-connector-mysql-cdc">Flink Connector MySQL CDC</a> version compatible with your Flink version
+and the matching <a href="https://mvnrepository.com/artifact/org.apache.iceberg/iceberg-flink-1.20/1.10.2">Iceberg 1.10.2 Flink binding</a> to your
+Maven project&rsquo;s pom.xml file. The Iceberg binding shown here is for Flink 1.20.</p>
 <div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-java" data-lang="java"><span style="display:flex"><span><span style="color:#f92672">import static</span> java.util.stream.Collectors.toMap;
 </span></span><span style="display:flex"><span><span style="color:#f92672">import static</span> org.apache.flink.cdc.connectors.mysql.table.MySqlReadableMetadata.DATABASE_NAME;
 </span></span><span style="display:flex"><span><span style="color:#f92672">import static</span> org.apache.flink.cdc.connectors.mysql.table.MySqlReadableMetadata.TABLE_NAME;
@@ -992,7 +992,7 @@ Maven project&rsquo;s pom.xml file.</p>
 </span></span></code></pre></div><h3 id="mixed-iceberg-format-1">Mixed-Iceberg format</h3>
 <p>The following example will show how to write CDC data from multiple MySQL tables into the corresponding Mixed-Iceberg table.</p>
 <p><strong>Requirements</strong></p>
-<p>Please add <a href="https://mvnrepository.com/artifact/org.apache.flink/flink-connector-mysql-cdc/3.1.1">Flink Connector MySQL CDC</a> and <a href="https://mvnrepository.com/artifact/org.apache.amoro/amoro-format-mixed-flink-1.18/0.9.0-incubating">Amoro</a> dependencies to your Maven project&rsquo;s pom.xml file.</p>
+<p>Add the <a href="https://mvnrepository.com/artifact/org.apache.flink/flink-connector-mysql-cdc">Flink Connector MySQL CDC</a> version compatible with your Flink version and the matching <a href="https://mvnrepository.com/artifact/org.apache.amoro/amoro-format-mixed-flink-1.20">Amoro connector</a> to your Maven project&rsquo;s pom.xml file. The Amoro artifact shown here is for Flink 1.20.</p>
 <div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-java" data-lang="java"><span style="display:flex"><span><span style="color:#f92672">import</span> org.apache.amoro.flink.InternalCatalogBuilder;
 </span></span><span style="display:flex"><span><span style="color:#f92672">import</span> org.apache.amoro.flink.table.MixedFormatTableLoader;
 </span></span><span style="display:flex"><span><span style="color:#f92672">import</span> org.apache.amoro.flink.util.MixedFormatUtils;
