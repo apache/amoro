@@ -307,7 +307,7 @@ public abstract class AbstractPartitionPlan implements PartitionEvaluator {
    * @param deletes the delete files to index
    * @return a {@link RoaringBitmap} containing the indices of the given delete files
    */
-  public RoaringBitmap getIndexFromDeletes(List<ContentFile<?>> deletes) {
+  private RoaringBitmap getIndexFromDeletes(List<ContentFile<?>> deletes) {
     boolean debugEnabled = LOG.isDebugEnabled();
     long startTime = debugEnabled ? System.currentTimeMillis() : 0L;
     RoaringBitmap deleteFileBitmap = new RoaringBitmap();
@@ -331,7 +331,7 @@ public abstract class AbstractPartitionPlan implements PartitionEvaluator {
    * @param bitmap the bitmap containing delete-file indices
    * @return the list of delete files corresponding to the indices in the bitmap
    */
-  public List<ContentFile<?>> getDeletesFromIndex(RoaringBitmap bitmap) {
+  private List<ContentFile<?>> getDeletesFromIndex(RoaringBitmap bitmap) {
     boolean debugEnabled = LOG.isDebugEnabled();
     long startTime = debugEnabled ? System.currentTimeMillis() : 0L;
     List<ContentFile<?>> result = Lists.newArrayListWithCapacity(bitmap.getCardinality());
@@ -358,9 +358,88 @@ public abstract class AbstractPartitionPlan implements PartitionEvaluator {
       taskSplitter = buildTaskSplitter();
     }
     beforeSplit();
-    return filterSplitTasks(taskSplitter.splitTasks(targetTaskCount)).stream()
-        .map(task -> task.buildTask(buildTaskProperties()))
-        .collect(Collectors.toList());
+    List<RewriteStageTask> tasks =
+        filterSplitTasks(taskSplitter.splitTasks(targetTaskCount)).stream()
+            .map(task -> task.buildTask(buildTaskProperties()))
+            .collect(Collectors.toList());
+    if (LOG.isDebugEnabled() && config.isUseRoaringBitmapInPlanning()) {
+      logBitmapPlanningSummary();
+    }
+    return tasks;
+  }
+
+  /**
+   * Structural cost of one bitmap-track entry on top of {@link RoaringBitmap#getLongSizeInBytes()},
+   * which accounts only for container data: the bitmap object header, its {@code RoaringArray}, the
+   * keys/values bucket arrays and the container object total about 120 bytes, as heap-diff
+   * measurements of a 64-value bitmap sit within 122 bytes of its reported size. The {@code
+   * HashMap} node and table slot of the rewrite map are deliberately excluded: the list track's map
+   * carries the same ones for its entries, so they cancel out between the two sides of the
+   * comparison.
+   */
+  private static final long BITMAP_WRAPPER_BYTES = 120;
+
+  /**
+   * Book-keeping cost of one entry in the shared {@link #deleteFileIndex} bimap: guava's {@code
+   * HashBiMap} holds each mapping in two backing hash maps and boxes the integer value, measured
+   * stable at roughly 133 bytes per unique indexed delete file across sizes from 64 to 64k entries.
+   */
+  private static final long BIMAP_ENTRY_BYTES = 133;
+
+  /**
+   * Logs a debug-level accounting of the bitmap track once the plan is consumed. The heap saved is
+   * computed by charging what the bitmap track actually occupies against what the same entries
+   * would have occupied as explicit lists:
+   *
+   * <ul>
+   *   <li>actual cost: each bitmap's {@link RoaringBitmap#getLongSizeInBytes()}, the library's own
+   *       per-container accounting, plus the bitmap's structural wrapper and the shared bimap entry
+   *       per unique indexed delete file; the rewrite-map node exists on the list track as well and
+   *       cancels out;
+   *   <li>counterfactual cost: each bitmap-track entry would retain its incoming reference list, an
+   *       {@code ArrayList} of {@code 40 + 4K} bytes where {@code K} is the entry's real
+   *       delete-file count. Real lists may hold spare capacity, so this side errs low and the
+   *       reported saving errs conservative as well.
+   * </ul>
+   *
+   * <p>A consistently negative value means the deletes of this plan are barely shared and the
+   * property no longer pays off for the table.
+   */
+  private void logBitmapPlanningSummary() {
+    int bitmapEntries =
+        rewriteDataFilesBitmap.size()
+            + undersizedSegmentFilesBitmap.size()
+            + rewritePosDataFilesBitmap.size();
+    int listEntries =
+        rewriteDataFiles.size() + undersizedSegmentFiles.size() + rewritePosDataFiles.size();
+    long deleteFileReferences = 0;
+    long bitmapTrackBytes = 0;
+    for (Map<DataFile, RoaringBitmap> track :
+        List.of(rewriteDataFilesBitmap, undersizedSegmentFilesBitmap, rewritePosDataFilesBitmap)) {
+      for (RoaringBitmap bitmap : track.values()) {
+        deleteFileReferences += bitmap.getCardinality();
+        bitmapTrackBytes += bitmap.getLongSizeInBytes() + BITMAP_WRAPPER_BYTES;
+      }
+    }
+    int uniqueIndexedDeletes = deleteFileIndex.size();
+    long indexBytes = (long) uniqueIndexedDeletes * BIMAP_ENTRY_BYTES;
+    // the counterfactual is the incoming ArrayList (24 B header + 16 B array header + 4 B per
+    // reference) each bitmap-track entry would otherwise have retained until the plan is consumed
+    long explicitListBytes = 40L * bitmapEntries + 4L * deleteFileReferences;
+    long savedBytes = explicitListBytes - bitmapTrackBytes - indexBytes;
+    LOG.debug(
+        "Bitmap planning summary for table {}: {} of {} rewrite entries took the bitmap track, "
+            + "holding {} delete-file references to {} unique delete files; the following sizes "
+            + "are estimated: bitmap track {} bytes, shared index {} bytes, heap saved "
+            + "against explicit lists: {} bytes",
+        identifier,
+        bitmapEntries,
+        bitmapEntries + listEntries,
+        deleteFileReferences,
+        uniqueIndexedDeletes,
+        bitmapTrackBytes,
+        indexBytes,
+        savedBytes);
   }
 
   protected void beforeSplit() {}
