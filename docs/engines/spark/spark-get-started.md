@@ -50,7 +50,7 @@ Set `AMORO_VERSION` to the version of Amoro you use. The example uses Spark 3.5 
 select the runtime JAR that matches your Spark and Scala versions, or add it to Spark's `jars` folder.
 
 > On Spark 3.5 with Iceberg 1.10.2, loading both `MixedFormatSparkExtensions` and
-> `IcebergSparkSessionExtensions` in the same session can cause `UPDATE` and `MERGE INTO` on
+> `IcebergSparkSessionExtensions` in the same session can cause `UPDATE` on
 > mixed-format tables to fail during analysis with `scala.MatchError`. Use only
 > `org.apache.amoro.spark.MixedFormatSparkExtensions` in sessions that write to mixed-format tables.
 > Use a separate Spark application if the native Iceberg extension is needed. See
