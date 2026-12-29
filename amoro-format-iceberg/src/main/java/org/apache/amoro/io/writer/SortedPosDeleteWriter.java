@@ -27,9 +27,12 @@ import org.apache.amoro.table.BaseTable;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.StructLike;
+import org.apache.iceberg.deletes.DeleteGranularity;
 import org.apache.iceberg.deletes.PositionDelete;
 import org.apache.iceberg.deletes.PositionDeleteWriter;
+import org.apache.iceberg.deletes.SortingPositionOnlyDeleteWriter;
 import org.apache.iceberg.encryption.EncryptedOutputFile;
+import org.apache.iceberg.io.DeleteWriteResult;
 import org.apache.iceberg.io.FileAppenderFactory;
 import org.apache.iceberg.types.Comparators;
 import org.apache.iceberg.util.CharSequenceSet;
@@ -61,8 +64,11 @@ public class SortedPosDeleteWriter<T> implements Closeable {
   private final FileFormat format;
   private final TaskWriterKey writerKey;
   private final long recordsNumThreshold;
+  private final boolean positionOnly;
+  private final PositionDelete<T> positionOnlyDelete;
 
   private int records = 0;
+  private SortingPositionOnlyDeleteWriter<T> positionOnlyWriter;
 
   public SortedPosDeleteWriter(
       FileAppenderFactory<T> appenderFactory,
@@ -73,6 +79,28 @@ public class SortedPosDeleteWriter<T> implements Closeable {
       long index,
       StructLike partitionKey,
       long recordsNumThreshold) {
+    this(
+        appenderFactory,
+        fileFactory,
+        io,
+        format,
+        mask,
+        index,
+        partitionKey,
+        recordsNumThreshold,
+        false);
+  }
+
+  private SortedPosDeleteWriter(
+      FileAppenderFactory<T> appenderFactory,
+      OutputFileFactory fileFactory,
+      AuthenticatedFileIO io,
+      FileFormat format,
+      long mask,
+      long index,
+      StructLike partitionKey,
+      long recordsNumThreshold,
+      boolean positionOnly) {
     this.appenderFactory = appenderFactory;
     this.fileFactory = fileFactory;
     this.io = io;
@@ -80,6 +108,29 @@ public class SortedPosDeleteWriter<T> implements Closeable {
     this.writerKey =
         new TaskWriterKey(partitionKey, DataTreeNode.of(mask, index), DataFileType.POS_DELETE_FILE);
     this.recordsNumThreshold = recordsNumThreshold;
+    this.positionOnly = positionOnly;
+    this.positionOnlyDelete = positionOnly ? PositionDelete.create() : null;
+  }
+
+  /** Creates a writer that uses bitmaps to buffer positions and writes them on close. */
+  public static <T> SortedPosDeleteWriter<T> newPositionOnlyWriter(
+      FileAppenderFactory<T> appenderFactory,
+      OutputFileFactory fileFactory,
+      AuthenticatedFileIO io,
+      FileFormat format,
+      long mask,
+      long index,
+      StructLike partitionKey) {
+    return new SortedPosDeleteWriter<>(
+        appenderFactory,
+        fileFactory,
+        io,
+        format,
+        mask,
+        index,
+        partitionKey,
+        DEFAULT_RECORDS_NUM_THRESHOLD,
+        true);
   }
 
   public SortedPosDeleteWriter(
@@ -123,6 +174,22 @@ public class SortedPosDeleteWriter<T> implements Closeable {
   }
 
   public void delete(CharSequence path, long pos, T row) {
+    if (positionOnly) {
+      if (row != null) {
+        throw new IllegalArgumentException("Position-only delete writer cannot write row data");
+      }
+      if (positionOnlyWriter == null) {
+        positionOnlyWriter =
+            new SortingPositionOnlyDeleteWriter<>(
+                () ->
+                    appenderFactory.newPosDeleteWriter(
+                        fileFactory.newOutputFile(writerKey), format, writerKey.getPartitionKey()),
+                DeleteGranularity.PARTITION);
+      }
+      positionOnlyWriter.write(positionOnlyDelete.set(path.toString(), pos));
+      return;
+    }
+
     List<PosRow<T>> posRows = posDeletes.get(wrapper.set(path));
     if (posRows != null) {
       posRows.add(PosRow.of(pos, row));
@@ -132,8 +199,6 @@ public class SortedPosDeleteWriter<T> implements Closeable {
 
     records += 1;
 
-    // TODO Flush buffer based on the policy that checking whether whole heap memory size exceed the
-    // threshold.
     if (records >= recordsNumThreshold) {
       flushDeletes();
     }
@@ -150,14 +215,22 @@ public class SortedPosDeleteWriter<T> implements Closeable {
   }
 
   public boolean isEmpty() {
-    return posDeletes.isEmpty();
+    return positionOnlyWriter == null && posDeletes.isEmpty();
   }
 
   @Override
   public void close() throws IOException {
     io.doAs(
         () -> {
-          flushDeletes();
+          if (positionOnlyWriter != null) {
+            positionOnlyWriter.close();
+            DeleteWriteResult result = positionOnlyWriter.result();
+            completedFiles.addAll(result.deleteFiles());
+            referencedDataFiles.addAll(result.referencedDataFiles());
+            positionOnlyWriter = null;
+          } else {
+            flushDeletes();
+          }
           return null;
         });
   }
