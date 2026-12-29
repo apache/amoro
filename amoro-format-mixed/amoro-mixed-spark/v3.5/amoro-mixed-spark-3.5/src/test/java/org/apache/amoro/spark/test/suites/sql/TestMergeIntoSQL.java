@@ -39,18 +39,12 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.List;
-import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
 @EnableCatalogSelect
 @EnableCatalogSelect.SelectCatalog(byTableFormat = true)
 public class TestMergeIntoSQL extends MixedTableTestBase {
-
-  @Override
-  protected Map<String, String> sparkSessionConfig() {
-    return mixedFormatOnlySparkSessionConfig();
-  }
 
   private static final Schema schema =
       new Schema(
