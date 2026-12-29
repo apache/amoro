@@ -22,7 +22,6 @@ import static org.apache.amoro.server.optimizing.OptimizerGroupMetrics.OPTIMIZER
 import static org.apache.amoro.server.optimizing.OptimizerGroupMetrics.OPTIMIZER_GROUP_THREADS;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.verify;
 
 import org.apache.amoro.BasicTableTestHelper;
 import org.apache.amoro.OptimizerProperties;
@@ -918,34 +917,69 @@ public class TestDefaultOptimizingService extends AMSTableTestBase {
     }
   }
 
-  /**
-   * Test handleConfigChanged when the new optimizer group does not exist. The table runtime's
-   * completeEmptyProcess() should be called.
-   */
   @Test
-  public void testHandleConfigChangedGroupNotExist() {
-    DefaultTableRuntime tableRuntime =
-        (DefaultTableRuntime) tableService().getRuntime(serverTableIdentifier().getId());
-    String originalGroup = tableRuntime.getGroupName();
+  public void testScheduleExistingSnapshotAfterMissingGroupIsCreated() {
+    String groupName = "late-optimizer-group";
+    DefaultTableRuntime runtime = getDefaultTableRuntime(serverTableIdentifier().getId());
+    Assertions.assertEquals(OptimizingStatus.PENDING, runtime.getOptimizingStatus());
+    long snapshotId = runtime.getCurrentSnapshotId();
+    long lastOptimized = runtime.getLastOptimizedSnapshotId();
+    Assertions.assertNotEquals(snapshotId, lastOptimized);
 
-    // Build original config with the original group
-    OptimizingConfig originalOptConfig = new OptimizingConfig();
-    originalOptConfig.setOptimizerGroup(originalGroup);
-    TableConfiguration originalConfig = new TableConfiguration();
-    originalConfig.setOptimizingConfig(originalOptConfig);
+    MixedTable table =
+        (MixedTable) tableService().loadTable(serverTableIdentifier()).originalTable();
+    table.updateProperties().set(TableProperties.SELF_OPTIMIZING_GROUP, groupName).commit();
+    runtime.refresh(tableService().loadTable(serverTableIdentifier()));
 
-    // Simulate that the table now belongs to a non-existing group
-    DefaultTableRuntime spyRuntime = spy(tableRuntime);
-    doReturn("non-existing-group").when(spyRuntime).getGroupName();
-    doReturn(TableFormat.ICEBERG).when(spyRuntime).getFormat();
-    doReturn(serverTableIdentifier()).when(spyRuntime).getTableIdentifier();
+    Assertions.assertEquals(OptimizingStatus.IDLE, runtime.getOptimizingStatus());
+    Assertions.assertEquals(lastOptimized, runtime.getLastOptimizedSnapshotId());
 
-    // Fire config changed (group changed from "default" to "non-existing-group")
-    RuntimeHandlerChain handler = optimizingService().getTableRuntimeHandler();
-    handler.fireConfigChanged(spyRuntime, originalConfig);
+    ResourceGroup group = new ResourceGroup.Builder(groupName, "local").build();
+    optimizerManager().createResourceGroup(group);
+    optimizingService().createResourceGroup(group);
+    TableRuntimeRefresher refresher = new TableRuntimeRefresher();
+    OptimizerRegisterInfo registerInfo = buildRegisterInfo();
+    registerInfo.setGroupName(groupName);
+    registerInfo.setResourceId("late-group-optimizer");
+    try {
+      refresher.refreshPending();
+      String groupToken = optimizingService().authenticate(registerInfo);
+      Assertions.assertNotNull(optimizingService().pollTask(groupToken, THREAD_ID));
+      Assertions.assertEquals(snapshotId, runtime.getOptimizingProcess().getTargetSnapshotId());
+    } finally {
+      refresher.dispose();
+      optimizingService().deleteOptimizer(groupName, registerInfo.getResourceId());
+      table.updateProperties().remove(TableProperties.SELF_OPTIMIZING_GROUP).commit();
+      runtime.refresh(tableService().loadTable(serverTableIdentifier()));
+      optimizingService().deleteResourceGroup(groupName);
+      optimizerManager().deleteResourceGroup(groupName);
+    }
+  }
 
-    // Verify that completeEmptyProcess was called on the spy
-    verify(spyRuntime).completeEmptyProcess();
+  @Test
+  public void testPreservePendingSnapshotWhenGroupIsMissingAtStartup() {
+    long tableId = serverTableIdentifier().getId();
+    DefaultTableRuntime runtime = getDefaultTableRuntime(tableId);
+    long lastOptimized = runtime.getLastOptimizedSnapshotId();
+    Assertions.assertNotEquals(runtime.getCurrentSnapshotId(), lastOptimized);
+
+    String groupName = "missing-startup-group";
+    MixedTable table =
+        (MixedTable) tableService().loadTable(serverTableIdentifier()).originalTable();
+    table.updateProperties().set(TableProperties.SELF_OPTIMIZING_GROUP, groupName).commit();
+    try (SqlSession session = SqlSessionFactoryProvider.getInstance().get().openSession(true)) {
+      TableRuntimeMapper mapper = session.getMapper(TableRuntimeMapper.class);
+      TableRuntimeMeta meta = mapper.selectRuntime(tableId);
+      meta.setGroupName(groupName);
+      mapper.updateRuntime(meta);
+    }
+
+    reload();
+
+    DefaultTableRuntime recovered = getDefaultTableRuntime(tableId);
+    Assertions.assertEquals(groupName, recovered.getGroupName());
+    Assertions.assertEquals(OptimizingStatus.IDLE, recovered.getOptimizingStatus());
+    Assertions.assertEquals(lastOptimized, recovered.getLastOptimizedSnapshotId());
   }
 
   private OptimizerRegisterInfo buildRegisterInfo() {

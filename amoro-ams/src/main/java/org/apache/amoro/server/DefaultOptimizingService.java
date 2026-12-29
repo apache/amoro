@@ -232,7 +232,7 @@ public class DefaultOptimizingService extends StatedPersistentBase
                         tr.getOptimizingStatus().name(),
                         tr.getTableIdentifier(),
                         groupName);
-                    tr.completeEmptyProcess();
+                    tr.resetOptimizingForMissingGroup();
                   });
         });
   }
@@ -647,7 +647,7 @@ public class DefaultOptimizingService extends StatedPersistentBase
               "Cannot find the resource group: {}, try to release optimizing process of table {} directly",
               tableRuntime.getGroupName(),
               tableRuntime.getTableIdentifier());
-          tableRuntime.completeEmptyProcess();
+          tableRuntime.resetOptimizingForMissingGroup();
         }
       }
 
