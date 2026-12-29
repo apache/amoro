@@ -9,3 +9,10 @@ and disclaimers for both components are in
 META-INF/LICENSE.zstd-jni-1.5.7-3 in this JAR.
 
 Source: https://github.com/luben/zstd-jni/tree/v1.5.7-3
+
+ASM (BSD-3-Clause)
+------------------
+org.ow2.asm:asm:7.1 is bundled for cglib and package-relocated under
+org.apache.amoro.shade.org.objectweb.asm in this JAR. The copyright notice and
+complete license text are in META-INF/licenses/LICENSE.asm.
+Project: https://asm.ow2.io/

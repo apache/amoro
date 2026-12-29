@@ -15,3 +15,12 @@ Copyright (c) 2007-present, Stephen Colebourne & Michael Nascimento Santos.
 Distributed under the BSD 3-Clause License; the copyright notice and complete
 license text are in META-INF/licenses/LICENSE.BSD-3-Clause.threeten-extra.
 Project: https://github.com/ThreeTen/threeten-extra
+
+JTS Topology Suite (Eclipse Distribution License 1.0)
+-----------------------------------------------------
+org.locationtech.jts:jts-core:1.20.0 is bundled for Apache Parquet and
+package-relocated under org.apache.amoro.shade.org.locationtech.jts in this JAR.
+Distributed under the Eclipse Distribution License 1.0 (selected from
+EPL-2.0 OR EDL-1.0); the copyright notice and complete license text are in
+META-INF/licenses/LICENSE.jts.
+Project: https://github.com/locationtech/jts
