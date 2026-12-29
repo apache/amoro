@@ -29,6 +29,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
+import java.util.stream.Collectors;
 
 /** API for obtaining metadata information of various formats. */
 public interface FormatTableDescriptor {
@@ -109,8 +110,19 @@ public interface FormatTableDescriptor {
   /** Returns the list of process type names belonging to the given category. */
   List<String> getProcessTypesByCategory(String processCategory);
 
-  /** Get the paged optimizing process tasks information of the {@link AmoroTable}. */
+  /** Get the optimizing process task information of the {@link AmoroTable}. */
   List<OptimizingTaskInfo> getOptimizingTaskInfos(AmoroTable<?> amoroTable, String processId);
+
+  /** Get a page of optimizing process tasks and the total task count. */
+  default Pair<List<OptimizingTaskInfo>, Integer> getOptimizingTaskInfos(
+      AmoroTable<?> amoroTable, String processId, int limit, int offset) {
+    List<OptimizingTaskInfo> tasks = getOptimizingTaskInfos(amoroTable, processId);
+    if (tasks == null || tasks.isEmpty()) {
+      return Pair.of(Collections.emptyList(), 0);
+    }
+    return Pair.of(
+        tasks.stream().skip(offset).limit(limit).collect(Collectors.toList()), tasks.size());
+  }
 
   /** Get the tag information of the {@link AmoroTable}. */
   List<TagOrBranchInfo> getTableTags(AmoroTable<?> amoroTable);

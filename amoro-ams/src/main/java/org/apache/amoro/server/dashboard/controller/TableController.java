@@ -408,12 +408,13 @@ public class TableController {
     int limit = pageSize;
 
     TableIdentifier tableIdentifier = TableIdentifier.of(catalog, db, table);
-    List<OptimizingTaskInfo> optimizingTaskInfos =
+    Pair<List<OptimizingTaskInfo>, Integer> optimizingTaskInfos =
         tableDescriptor.getOptimizingProcessTaskInfos(
-            tableIdentifier.buildTableIdentifier(), processId);
+            tableIdentifier.buildTableIdentifier(), processId, limit, offset);
 
-    PageResult<OptimizingTaskInfo> pageResult = PageResult.of(optimizingTaskInfos, offset, limit);
-    ctx.json(OkResponse.of(pageResult));
+    ctx.json(
+        OkResponse.of(
+            PageResult.of(optimizingTaskInfos.getLeft(), optimizingTaskInfos.getRight())));
   }
 
   /**

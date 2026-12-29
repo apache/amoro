@@ -54,7 +54,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -139,6 +138,8 @@ public class TestTablePagination {
   @MethodSource("endpoints")
   void usesDefaultPagination(String endpoint) throws Exception {
     stubEmptyProcesses();
+    when(tableDescriptor.getOptimizingProcessTaskInfos(any(), anyString(), eq(20), eq(0)))
+        .thenReturn(Pair.of(Collections.emptyList(), 0));
 
     invokeEndpoint(endpoint);
 
@@ -164,11 +165,9 @@ public class TestTablePagination {
 
   @Test
   void optimizingTasksReturnsRequestedPage() {
-    OptimizingTaskInfo first = mock(OptimizingTaskInfo.class);
     OptimizingTaskInfo second = mock(OptimizingTaskInfo.class);
-    OptimizingTaskInfo third = mock(OptimizingTaskInfo.class);
-    when(tableDescriptor.getOptimizingProcessTaskInfos(any(), anyString()))
-        .thenReturn(Arrays.asList(first, second, third));
+    when(tableDescriptor.getOptimizingProcessTaskInfos(any(), eq("processId"), eq(1), eq(1)))
+        .thenReturn(Pair.of(Collections.singletonList(second), 3));
     queryValues.put("page", "2");
     queryValues.put("pageSize", "1");
 
