@@ -32,8 +32,7 @@ import org.apache.flink.configuration.Configuration;
 import org.apache.flink.configuration.ReadableConfig;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
-import org.apache.flink.table.catalog.Column;
-import org.apache.flink.table.catalog.ResolvedSchema;
+import org.apache.flink.table.api.TableSchema;
 import org.apache.flink.table.connector.ChangelogMode;
 import org.apache.flink.table.connector.ProviderContext;
 import org.apache.flink.table.connector.source.DataStreamScanProvider;
@@ -45,6 +44,7 @@ import org.apache.flink.table.connector.source.abilities.SupportsProjectionPushD
 import org.apache.flink.table.connector.source.abilities.SupportsWatermarkPushDown;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.expressions.ResolvedExpression;
+import org.apache.flink.table.types.DataType;
 import org.apache.flink.types.RowKind;
 import org.apache.flink.util.Preconditions;
 import org.apache.iceberg.expressions.Expression;
@@ -54,9 +54,7 @@ import org.slf4j.LoggerFactory;
 import javax.annotation.Nullable;
 
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
-import java.util.stream.Collectors;
 
 /** Flink table api that generates mixed-format base/change file source operators. */
 public class MixedFormatFileSource
@@ -75,7 +73,7 @@ public class MixedFormatFileSource
   @Nullable protected WatermarkStrategy<RowData> watermarkStrategy;
 
   private final MixedFormatTableLoader loader;
-  private final ResolvedSchema tableSchema;
+  private final TableSchema tableSchema;
   private final ReadableConfig readableConfig;
   private final boolean batchMode;
 
@@ -93,7 +91,7 @@ public class MixedFormatFileSource
 
   public MixedFormatFileSource(
       MixedFormatTableLoader loader,
-      ResolvedSchema tableSchema,
+      TableSchema tableSchema,
       int[] projectedFields,
       MixedTable table,
       long limit,
@@ -112,7 +110,7 @@ public class MixedFormatFileSource
 
   public MixedFormatFileSource(
       MixedFormatTableLoader loader,
-      ResolvedSchema tableSchema,
+      TableSchema tableSchema,
       MixedTable table,
       ReadableConfig readableConfig,
       boolean batchMode) {
@@ -145,23 +143,33 @@ public class MixedFormatFileSource
         .build();
   }
 
-  private ResolvedSchema getProjectedSchema() {
+  private TableSchema getProjectedSchema() {
     if (projectedFields == null) {
       return tableSchema;
     } else {
-      List<Column> columns =
-          Arrays.stream(projectedFields)
-              .mapToObj(i -> tableSchema.getColumns().get(i))
-              .collect(Collectors.toList());
+      String[] fullNames = tableSchema.getFieldNames();
+      DataType[] fullTypes = tableSchema.getFieldDataTypes();
+
+      String[] projectedColumns =
+          Arrays.stream(projectedFields).mapToObj(i -> fullNames[i]).toArray(String[]::new);
+      TableSchema.Builder builder =
+          TableSchema.builder()
+              .fields(
+                  projectedColumns,
+                  Arrays.stream(projectedFields)
+                      .mapToObj(i -> fullTypes[i])
+                      .toArray(DataType[]::new));
       boolean dimTable =
           CompatibleFlinkPropertyUtil.propertyAsBoolean(
               table.properties(),
               MixedFormatValidator.DIM_TABLE_ENABLE.key(),
               MixedFormatValidator.DIM_TABLE_ENABLE.defaultValue());
-      ResolvedSchema ts =
-          new ResolvedSchema(
-              columns, dimTable ? tableSchema.getWatermarkSpecs() : Collections.emptyList(), null);
-      LOG.info("Schema after projection:{}", ts);
+      if (dimTable) {
+        builder.watermark(tableSchema.getWatermarkSpecs().get(0));
+      }
+
+      TableSchema ts = builder.build();
+      LOG.info("TableSchema after projection:{}", ts);
       return ts;
     }
   }

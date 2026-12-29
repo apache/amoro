@@ -68,10 +68,11 @@ AMORO_VERSION=0.9.0-incubating
 FLINK_VERSION=1.20.3
 FLINK_MAJOR_VERSION=1.20
 HADOOP_VERSION=3.4.3
-APACHE_FLINK_URL=archive.apache.org/dist/flink
+APACHE_FLINK_URL=https://archive.apache.org/dist/flink
 MAVEN_URL=https://repo1.maven.org/maven2
 HADOOP_URL=${MAVEN_URL}/org/apache/hadoop
 AMORO_CONNECTOR_URL=${MAVEN_URL}/org/apache/amoro
+AMORO_CONNECTOR_ARTIFACT=amoro-format-mixed-flink-runtime-${FLINK_MAJOR_VERSION}
 
 # Download FLink binary package
 wget ${APACHE_FLINK_URL}/flink-${FLINK_VERSION}/flink-${FLINK_VERSION}-bin-scala_2.12.tgz
@@ -83,18 +84,17 @@ cd flink-${FLINK_VERSION}
 wget ${HADOOP_URL}/hadoop-client-api/${HADOOP_VERSION}/hadoop-client-api-${HADOOP_VERSION}.jar
 wget ${HADOOP_URL}/hadoop-client-runtime/${HADOOP_VERSION}/hadoop-client-runtime-${HADOOP_VERSION}.jar
 # Download Flink Amoro Connector
-wget ${AMORO_CONNECTOR_URL}/amoro-mixed-format-flink-runtime-${FLINK_MAJOR_VERSION}/${AMORO_VERSION}/amoro-mixed-format-flink-runtime-${FLINK_MAJOR_VERSION}-${AMORO_VERSION}.jar
+wget ${AMORO_CONNECTOR_URL}/${AMORO_CONNECTOR_ARTIFACT}/${AMORO_VERSION}/${AMORO_CONNECTOR_ARTIFACT}-${AMORO_VERSION}.jar
 
 # Copy the necessary JAR files to the lib directory
 mv hadoop-client-api-${HADOOP_VERSION}.jar hadoop-client-runtime-${HADOOP_VERSION}.jar lib
-mv amoro-mixed-format-flink-runtime-${FLINK_MAJOR_VERSION}-${AMORO_VERSION}.jar lib
+mv ${AMORO_CONNECTOR_ARTIFACT}-${AMORO_VERSION}.jar lib
 ```
 
-Modify Flink related configuration files:
+From the Flink directory, open the configuration file:
 
 ```shell
-cd flink-1.18.1
-vim conf/flink-conf.yaml
+vim conf/config.yaml
 ```
 Modify the following settings:
 
@@ -124,12 +124,20 @@ Starting from Amoro version 0.3.1, Mixed-Hive format is supported, and data in A
 
 **1. Data written to Amoro table is not visible**
 
-You need to enable Flink checkpoint and modify the [Flink checkpoint configuration](https://nightlies.apache.org/flink/flink-docs-release-1.12/deployment/config.html#execution-checkpointing-interval) in Flink conf. The data will only be committed during checkpoint.
+You need to enable Flink checkpointing and set the [checkpoint interval](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/deployment/config/#execution-checkpointing-interval) in the Flink configuration. Data is committed during checkpoints.
 
 **2. When using Flink SQL-Client to read Amoro tables with write.upsert feature enabled, there are still duplicate primary key data**
 
 The query results obtained through Flink SQL-Client cannot provide MOR semantics based on primary keys. If you need to obtain merged results through Flink engine queries, you can write the content of Amoro tables to a MySQL table through JDBC connector for viewing.
 
-**3. When writing to Amoro tables with write.upsert feature enabled through SQL-Client under Flink 1.18, there are still duplicate primary key data**
+**3. When writing to Amoro tables with write.upsert enabled through SQL-Client, duplicate primary key data may appear**
 
 You need to execute the command `set table.exec.sink.upsert-materialize = none` in SQL-Client to turn off the upsert materialize operator generated upsert view. This operator will affect the AmoroWriter's generation of delete data when the write.upsert feature is enabled, causing duplicate primary key data to not be merged.
+
+## Upgrading mixed-format streaming jobs
+
+The Iceberg 1.10.2 upgrade may change the Java-serialized `DataFile` and `PartitionSpec` objects in
+mixed-format source state. Do not assume that checkpoints or savepoints from an older connector can
+be restored. Test the restore before upgrading production jobs. If restore fails, keep the old
+connector and savepoint available, and plan a restart from a verified source position to avoid
+skipping or replaying records.

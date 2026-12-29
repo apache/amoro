@@ -112,7 +112,7 @@ public class TestMixedFormatFileWriter extends FlinkTestBase {
             mixedTable,
             null,
             false,
-            (RowType) FLINK_SCHEMA.toSourceRowDataType().getLogicalType(),
+            (RowType) FLINK_SCHEMA.toRowDataType().getLogicalType(),
             writerTableLoader);
     TestOneInputStreamOperatorIntern<RowData, FlinkWriteResult> harness =
         new TestOneInputStreamOperatorIntern<>(

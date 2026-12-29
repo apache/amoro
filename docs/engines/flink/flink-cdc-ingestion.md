@@ -113,9 +113,9 @@ The following example will show how to write CDC data from multiple MySQL tables
 
 **Requirements**
 
-Please add [Flink Connector MySQL CDC](https://mvnrepository.com/artifact/org.apache.flink/flink-connector-mysql-cdc/3.1.1)
+Add the [Flink Connector MySQL CDC](https://mvnrepository.com/artifact/org.apache.flink/flink-connector-mysql-cdc) version compatible with your Flink version
 and the matching [Iceberg 1.10.2 Flink binding](https://mvnrepository.com/artifact/org.apache.iceberg/iceberg-flink-1.20/1.10.2) to your
-Maven project's pom.xml file.
+Maven project's pom.xml file. The Iceberg binding shown here is for Flink 1.20.
 
 ```java
 import static java.util.stream.Collectors.toMap;
@@ -341,7 +341,7 @@ The following example will show how to write CDC data from multiple MySQL tables
 
 **Requirements**
 
-Please add [Flink Connector MySQL CDC](https://mvnrepository.com/artifact/org.apache.flink/flink-connector-mysql-cdc/3.1.1) and [Amoro](https://mvnrepository.com/artifact/org.apache.amoro/amoro-format-mixed-flink-1.18/0.9.0-incubating) dependencies to your Maven project's pom.xml file.
+Add the [Flink Connector MySQL CDC](https://mvnrepository.com/artifact/org.apache.flink/flink-connector-mysql-cdc) version compatible with your Flink version and the matching [Amoro connector](https://mvnrepository.com/artifact/org.apache.amoro/amoro-format-mixed-flink-1.20) to your Maven project's pom.xml file. The Amoro artifact shown here is for Flink 1.20.
 
 ```java
 import org.apache.amoro.flink.InternalCatalogBuilder;

@@ -35,4 +35,19 @@
         <module>v${spark.major.version}/amoro-mixed-spark-${spark.major.version}</module>
         <module>v${spark.major.version}/amoro-mixed-spark-runtime-${spark.major.version}</module>
     </modules>
+
+    <properties>
+        <avro.version>1.12.1</avro.version>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.apache.avro</groupId>
+                <artifactId>avro</artifactId>
+                <version>${avro.version}</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
 </project>

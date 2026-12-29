@@ -389,7 +389,7 @@ public class TestAutomaticLogWriter extends FlinkTestBase {
             writeLogstoreWatermarkGap);
 
     KeyedTable testKeyedTable = getMixedTable().asKeyedTable();
-    RowType flinkSchemaRowType = (RowType) FLINK_SCHEMA.toSourceRowDataType().getLogicalType();
+    RowType flinkSchemaRowType = (RowType) FLINK_SCHEMA.toRowDataType().getLogicalType();
     Schema writeSchema =
         TypeUtil.reassignIds(FlinkSchemaUtil.convert(FLINK_SCHEMA), testKeyedTable.schema());
     MetricsGenerator metricsGenerator =
@@ -401,7 +401,7 @@ public class TestAutomaticLogWriter extends FlinkTestBase {
             testKeyedTable,
             null,
             false,
-            (RowType) FLINK_SCHEMA.toSourceRowDataType().getLogicalType(),
+            (RowType) FLINK_SCHEMA.toRowDataType().getLogicalType(),
             tableLoader);
 
     MixedFormatWriter<FlinkWriteResult> mixedFormatWriter =

@@ -125,7 +125,7 @@ Amoro is built using Maven with JDK 11 and 17(required for `amoro-format-mixed/a
 * Specify Spark version for Spark optimizer(the default is 3.5.8): `./mvnw clean package -pl 'amoro-optimizer/amoro-optimizer-spark' -am -DskipTests -Doptimizer.spark.version=3.5.8`
   * Build the external Spark 4.1 optimizer with JDK 17: `./mvnw clean package -pl 'amoro-optimizer/amoro-optimizer-spark' -am -DskipTests -Doptimizer.spark.version=4.1.3`. This only changes the Spark version used by the optimizer and does not enable general Spark 4.1 support in Amoro.
 * Build `amoro-mixed-trino` module under JDK 17: `./mvnw clean package -DskipTests -Pformat-mixed-format-trino,build-mixed-format-trino -pl 'amoro-format-mixed/amoro-mixed-trino' -am`.
-* Mixed-format connector builds use Iceberg 1.10.2 and support Flink 1.19/1.20 and Spark 3.4/3.5. The Flink 1.18 and Spark 3.3 connectors are not built because Iceberg 1.10.2 does not publish those bindings.
+* Mixed-format connector builds use Iceberg 1.10.2 and support Flink 1.19/1.20 and Spark 3.4/3.5. Iceberg 1.10.2 does not publish Flink 1.18 or Spark 3.3 bindings; use Amoro 0.9.0-incubating if you still need those connectors.
 * Build all modules: `./mvnw clean package -DskipTests -Ptoolchain,build-mixed-format-trino`, besides you need config `toolchains.xml` in `${user.home}/.m2/` dir with content below.
 * Build a distribution package with all formats integrated: `./mvnw clean package -Psupport-all-formats`
   * Build a distribution package with Apache Paimon format: `./mvnw clean package -Psupport-paimon-format`

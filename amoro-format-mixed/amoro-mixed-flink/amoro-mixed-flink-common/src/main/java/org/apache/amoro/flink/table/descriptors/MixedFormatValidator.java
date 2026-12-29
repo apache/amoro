@@ -344,10 +344,6 @@ public class MixedFormatValidator extends ConnectorDescriptorValidator {
   }
 
   private static RowType getRowType(CatalogBaseTable flinkTable) {
-    return (RowType)
-        ((org.apache.flink.table.catalog.ResolvedCatalogTable) flinkTable)
-            .getResolvedSchema()
-            .toSourceRowDataType()
-            .getLogicalType();
+    return (RowType) flinkTable.getSchema().toRowDataType().getLogicalType();
   }
 }
