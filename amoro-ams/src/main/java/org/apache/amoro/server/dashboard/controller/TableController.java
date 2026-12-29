@@ -679,28 +679,20 @@ public class TableController {
   }
 
   public List<String> buildDatabaseList(ServerCatalog serverCatalog, String keywords) {
-    List<String> databases =
-        CATALOG_TYPE_HIVE.equals(serverCatalog.getMetadata().getCatalogType())
-            ? listHmsCatalogDatabases(serverCatalog)
-            : serverCatalog.listDatabases();
-    return databases.stream()
-        .filter(item -> StringUtils.isBlank(keywords) || item.contains(keywords))
+    boolean hiveCatalog = CATALOG_TYPE_HIVE.equals(serverCatalog.getMetadata().getCatalogType());
+    return serverCatalog.listDatabases().stream()
+        .filter(database -> StringUtils.isBlank(keywords) || database.contains(keywords))
+        .filter(database -> !hiveCatalog || hasVisibleTables(serverCatalog, database))
         .collect(Collectors.toList());
   }
 
-  /** Keeping only those holding tables of selected formats. */
-  private List<String> listHmsCatalogDatabases(ServerCatalog serverCatalog) {
-    return serverCatalog.listDatabases().stream()
-        .filter(
-            database -> {
-              try {
-                return !serverCatalog.listTables(database).isEmpty();
-              } catch (RuntimeException e) {
-                LOG.warn("Failed to list tables of database {}, keep it visible.", database, e);
-                return true;
-              }
-            })
-        .collect(Collectors.toList());
+  private boolean hasVisibleTables(ServerCatalog serverCatalog, String database) {
+    try {
+      return !serverCatalog.listTables(database).isEmpty();
+    } catch (RuntimeException e) {
+      LOG.warn("Failed to list tables of database {}, keep it visible.", database, e);
+      return true;
+    }
   }
 
   /**
