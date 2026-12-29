@@ -88,6 +88,61 @@ public class TestHiveSchemaUpdate extends TableTestBase {
   }
 
   @Test
+  public void testAddColumnWithoutDoc() throws TException {
+    getMixedTable().updateSchema().addColumn("Test_Add", Types.IntegerType.get()).commit();
+    Schema expectSchema =
+        new Schema(
+            Types.NestedField.required(1, "id", Types.IntegerType.get()),
+            Types.NestedField.required(2, "name", Types.StringType.get()),
+            Types.NestedField.required(3, "ts", Types.LongType.get()),
+            Types.NestedField.required(4, "op_time", Types.TimestampType.withoutZone()),
+            Types.NestedField.required(
+                5,
+                HiveTableTestHelper.COLUMN_NAME_OP_TIME_WITH_ZONE,
+                Types.TimestampType.withZone()),
+            Types.NestedField.required(
+                6, HiveTableTestHelper.COLUMN_NAME_D, Types.DecimalType.of(10, 0)),
+            Types.NestedField.optional(8, "test_add", Types.IntegerType.get()),
+            Types.NestedField.required(
+                7, HiveTableTestHelper.COLUMN_NAME_OP_DAY, Types.StringType.get()));
+    checkTableSchema(expectSchema);
+  }
+
+  @Test
+  public void testAddNestedColumnWithoutDoc() throws TException {
+    getMixedTable()
+        .updateSchema()
+        .addColumn(
+            "s",
+            Types.StructType.of(Types.NestedField.optional(1, "c0", Types.IntegerType.get())),
+            "struct column")
+        .commit();
+    getMixedTable().updateSchema().addColumn("s", "Test_Add", Types.IntegerType.get()).commit();
+    Schema expectSchema =
+        new Schema(
+            Types.NestedField.required(1, "id", Types.IntegerType.get()),
+            Types.NestedField.required(2, "name", Types.StringType.get()),
+            Types.NestedField.required(3, "ts", Types.LongType.get()),
+            Types.NestedField.required(4, "op_time", Types.TimestampType.withoutZone()),
+            Types.NestedField.required(
+                5,
+                HiveTableTestHelper.COLUMN_NAME_OP_TIME_WITH_ZONE,
+                Types.TimestampType.withZone()),
+            Types.NestedField.required(
+                6, HiveTableTestHelper.COLUMN_NAME_D, Types.DecimalType.of(10, 0)),
+            Types.NestedField.optional(
+                8,
+                "s",
+                Types.StructType.of(
+                    Types.NestedField.optional(9, "c0", Types.IntegerType.get()),
+                    Types.NestedField.optional(10, "test_add", Types.IntegerType.get())),
+                "struct column"),
+            Types.NestedField.required(
+                7, HiveTableTestHelper.COLUMN_NAME_OP_DAY, Types.StringType.get()));
+    checkTableSchema(expectSchema);
+  }
+
+  @Test
   public void testUpdateColumn() throws TException {
     getMixedTable().updateSchema().updateColumn("id", Types.LongType.get(), "update doc").commit();
     Schema expectSchema =

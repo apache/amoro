@@ -53,10 +53,20 @@ public class BaseSchemaUpdate implements UpdateSchema {
   }
 
   @Override
+  public UpdateSchema addColumn(String name, Type type) {
+    return addColumn(name, type, (String) null);
+  }
+
+  @Override
   public UpdateSchema addColumn(String name, Type type, String doc) {
     this.updateSchema.addColumn(name.toLowerCase(), type, doc);
     moveColBeforePar(name.toLowerCase());
     return this;
+  }
+
+  @Override
+  public UpdateSchema addColumn(String parent, String name, Type type) {
+    return addColumn(parent, name, type, (String) null);
   }
 
   @Override

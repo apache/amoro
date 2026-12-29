@@ -61,10 +61,20 @@ public class KeyedSchemaUpdate implements UpdateSchema {
   }
 
   @Override
+  public UpdateSchema addColumn(String name, Type type) {
+    return addColumn(name, type, (String) null);
+  }
+
+  @Override
   public UpdateSchema addColumn(String name, Type type, String doc) {
     baseTableUpdateSchema.addColumn(name, type, doc);
     changeTableUpdateSchema.addColumn(name, type, doc);
     return this;
+  }
+
+  @Override
+  public UpdateSchema addColumn(String parent, String name, Type type) {
+    return addColumn(parent, name, type, (String) null);
   }
 
   @Override
@@ -75,10 +85,20 @@ public class KeyedSchemaUpdate implements UpdateSchema {
   }
 
   @Override
+  public UpdateSchema addRequiredColumn(String name, Type type) {
+    return addRequiredColumn(name, type, (String) null);
+  }
+
+  @Override
   public UpdateSchema addRequiredColumn(String name, Type type, String doc) {
     baseTableUpdateSchema.addRequiredColumn(name, type, doc);
     changeTableUpdateSchema.addRequiredColumn(name, type, doc);
     return this;
+  }
+
+  @Override
+  public UpdateSchema addRequiredColumn(String parent, String name, Type type) {
+    return addRequiredColumn(parent, name, type, (String) null);
   }
 
   @Override
