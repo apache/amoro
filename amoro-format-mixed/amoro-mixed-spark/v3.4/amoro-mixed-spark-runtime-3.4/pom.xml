@@ -146,6 +146,13 @@
                                         <exclude>org/apache/iceberg/spark/extensions/**</exclude>
                                     </excludes>
                                 </filter>
+                                <!-- Unused here, and they hide the same classes of iceberg-spark-runtime on the classpath -->
+                                <filter combine.children="append">
+                                    <artifact>org.apache.iceberg:iceberg-spark-extensions-3.4_${scala.binary.version}</artifact>
+                                    <excludes>
+                                        <exclude>org/apache/spark/sql/catalyst/**/*RowLineage*</exclude>
+                                    </excludes>
+                                </filter>
                                 <filter combine.children="append">
                                     <artifact>org.apache.iceberg:iceberg-spark-3.4_${scala.binary.version}</artifact>
                                     <excludes>
