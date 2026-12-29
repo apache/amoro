@@ -726,7 +726,7 @@ public class MixedAndIcebergTableDescriptor extends PersistentBase
           limit,
           offset);
       if (pageInfo.getSize() == 0) {
-        return Pair.of(Collections.emptyList(), 0);
+        return Pair.of(Collections.emptyList(), total);
       }
     }
     List<Long> processIds =
