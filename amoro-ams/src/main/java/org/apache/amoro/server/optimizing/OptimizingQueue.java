@@ -140,6 +140,7 @@ public class OptimizingQueue extends PersistentBase {
 
       if (!tableRuntime.getOptimizingConfig().isEnabled()) {
         closeProcessIfRunning(process);
+        tableRuntime.resetDisabledPending();
         return;
       }
 
@@ -249,8 +250,9 @@ public class OptimizingQueue extends PersistentBase {
   }
 
   public void refreshTable(DefaultTableRuntime tableRuntime) {
-    if (tableRuntime.getOptimizingConfig().isEnabled()
-        && !tableRuntime.getOptimizingStatus().isProcessing()) {
+    if (!tableRuntime.getOptimizingConfig().isEnabled()) {
+      scheduler.removeTable(tableRuntime);
+    } else if (!tableRuntime.getOptimizingStatus().isProcessing()) {
       LOG.info(
           "Bind queue {} success with table {}",
           optimizerGroup.getName(),
@@ -406,6 +408,10 @@ public class OptimizingQueue extends PersistentBase {
   }
 
   private TableOptimizingProcess planInternal(DefaultTableRuntime tableRuntime) {
+    if (!tableRuntime.getOptimizingConfig().isEnabled()) {
+      tableRuntime.resetDisabledPending();
+      return null;
+    }
     tableRuntime.beginPlanning();
     try {
       ServerTableIdentifier identifier = tableRuntime.getTableIdentifier();
@@ -413,9 +419,15 @@ public class OptimizingQueue extends PersistentBase {
       if (table.format() == TableFormat.ICEBERG) {
         IcebergMaintenanceCompatibility.checkSupported((Table) table.originalTable());
       }
+      tableRuntime.refresh(table);
+      if (!tableRuntime.getOptimizingConfig().isEnabled()) {
+        tableRuntime.planFailed();
+        tableRuntime.resetDisabledPending();
+        return null;
+      }
       AbstractOptimizingPlanner planner =
           IcebergTableUtil.createOptimizingPlanner(
-              tableRuntime.refresh(table),
+              tableRuntime,
               (MixedTable) table.originalTable(),
               getAvailableCore(),
               maxInputSizePerThread());
@@ -431,6 +443,7 @@ public class OptimizingQueue extends PersistentBase {
       return null;
     } catch (Throwable throwable) {
       tableRuntime.planFailed();
+      tableRuntime.resetDisabledPending();
       LOG.error("Planning table {} failed", tableRuntime.getTableIdentifier(), throwable);
       throw throwable;
     }
@@ -608,9 +621,7 @@ public class OptimizingQueue extends PersistentBase {
               }
             }
             if (task != null) {
-              optimizingTasksMap
-                  .computeIfAbsent(tableRuntime.getTableIdentifier(), k -> new AtomicInteger(0))
-                  .incrementAndGet();
+              acquireTaskQuota();
               task.schedule(thread);
             }
             return task;
@@ -741,19 +752,7 @@ public class OptimizingQueue extends PersistentBase {
     private void acceptResult(TaskRuntime<?> taskRuntime) {
       lock.lock();
       try {
-        optimizingTasksMap.compute(
-            tableRuntime.getTableIdentifier(),
-            (k, v) -> {
-              if (v == null) {
-                return null;
-              }
-              if (v.get() > 0) {
-                v.decrementAndGet();
-              }
-              // Remove the entry at zero instead of leaving an empty counter behind:
-              // every table with a polled task would otherwise occupy a slot forever.
-              return v.get() > 0 ? v : null;
-            });
+        releaseTaskQuota();
         try {
           tableRuntime.addTaskQuota(taskRuntime.getCurrentQuota());
         } catch (Throwable throwable) {
@@ -812,10 +811,41 @@ public class OptimizingQueue extends PersistentBase {
       }
     }
 
+    /** Takes a slot of this table for a task that is handed out to an optimizer. */
+    private void acquireTaskQuota() {
+      optimizingTasksMap
+          .computeIfAbsent(tableRuntime.getTableIdentifier(), k -> new AtomicInteger(0))
+          .incrementAndGet();
+    }
+
+    /** Releases the slot that {@link #acquireTaskQuota} took for a task of this table. */
+    private void releaseTaskQuota() {
+      optimizingTasksMap.compute(
+          tableRuntime.getTableIdentifier(),
+          (k, v) -> {
+            if (v == null) {
+              return null;
+            }
+            if (v.get() > 0) {
+              v.decrementAndGet();
+            }
+            // Remove the entry at zero instead of leaving an empty counter behind:
+            // every table with a polled task would otherwise occupy a slot forever.
+            return v.get() > 0 ? v : null;
+          });
+    }
+
     private void resetTask(TaskRuntime<RewriteStageTask> taskRuntime) {
       lock.lock();
       try {
+        // A SCHEDULED or ACKED task still holds the slot taken when it was polled, and resetting
+        // does not complete its future, so acceptResult will not release it. A FAILED task has
+        // already released its slot in acceptResult.
+        Status previousStatus = taskRuntime.getStatus();
         taskRuntime.reset();
+        if (previousStatus == Status.SCHEDULED || previousStatus == Status.ACKED) {
+          releaseTaskQuota();
+        }
         taskQueue.add(taskRuntime);
       } finally {
         lock.unlock();
@@ -1083,6 +1113,10 @@ public class OptimizingQueue extends PersistentBase {
                 // Don't reset — let the optimizer finish execution and report
                 // the result. If the optimizer is dead, OptimizerKeeper will
                 // detect the stale token and reset the task via retryTask().
+                // The task is still held by an optimizer, so count its slot again: the counter
+                // is kept in memory only, and the slot is released when the task completes, is
+                // canceled or is reset.
+                acquireTaskQuota();
                 LOG.debug(
                     "Keeping task {} in {} during recovery, waiting for optimizer to complete",
                     taskRuntime.getTaskId(),

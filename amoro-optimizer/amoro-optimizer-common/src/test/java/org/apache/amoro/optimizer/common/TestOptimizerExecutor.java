@@ -22,6 +22,7 @@ import org.apache.amoro.api.OptimizerRegisterInfo;
 import org.apache.amoro.api.OptimizingTask;
 import org.apache.amoro.api.OptimizingTaskId;
 import org.apache.amoro.api.OptimizingTaskResult;
+import org.apache.amoro.io.reader.DeleteCache;
 import org.apache.amoro.optimizing.BaseOptimizingInput;
 import org.apache.amoro.optimizing.OptimizingExecutor;
 import org.apache.amoro.optimizing.OptimizingExecutorFactory;
@@ -34,6 +35,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -41,6 +44,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 public class TestOptimizerExecutor extends OptimizerTestBase {
+
+  private static final Logger LOG = LoggerFactory.getLogger(TestOptimizerExecutor.class);
 
   private static final String FAILED_TASK_MESSAGE = "Execute Task failed";
 
@@ -212,6 +217,27 @@ public class TestOptimizerExecutor extends OptimizerTestBase {
     Assertions.assertEquals(new OptimizingTaskId(0, 0), taskResult.getTaskId());
     Assertions.assertNull(taskResult.getTaskOutput());
     Assertions.assertTrue(taskResult.getErrorMessage().contains(FAILED_TASK_MESSAGE));
+  }
+
+  @Test
+  public void testCacheMaxTotalSizeIsPassedToDeleteCache() {
+    String previousTotalSize = System.getProperty(DeleteCache.DELETE_CACHE_MAX_TOTAL_SIZE);
+    try {
+      OptimizerConfig config = OptimizerTestHelpers.buildOptimizerConfig(TEST_AMS.getServerUrl());
+      config.setCacheMaxTotalSize("256mb");
+      OptimizingTaskResult taskResult =
+          OptimizerExecutor.executeTask(
+              config, 0, TestOptimizingInput.successInput(1).toTask(0, 0), LOG);
+      Assertions.assertNull(taskResult.getErrorMessage());
+      // DeleteCache reads its total size limit from this system property
+      Assertions.assertEquals("256mb", System.getProperty(DeleteCache.DELETE_CACHE_MAX_TOTAL_SIZE));
+    } finally {
+      if (previousTotalSize == null) {
+        System.clearProperty(DeleteCache.DELETE_CACHE_MAX_TOTAL_SIZE);
+      } else {
+        System.setProperty(DeleteCache.DELETE_CACHE_MAX_TOTAL_SIZE, previousTotalSize);
+      }
+    }
   }
 
   public static class TestOptimizingInput extends BaseOptimizingInput {

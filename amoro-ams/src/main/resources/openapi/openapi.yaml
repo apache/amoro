@@ -76,6 +76,71 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Response'
+  /api/ams/v1/catalogs/{catalogName}/table-filter/databases:
+    parameters:
+      - name: catalogName
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags:
+        - Catalogs
+      summary: List databases for configuring a table filter
+      description: Lists databases without applying catalog database-filter or table-filter.
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Response'
+                  - type: object
+                    properties:
+                      result:
+                        type: array
+                        items:
+                          type: string
+  /api/ams/v1/catalogs/{catalogName}/table-filter/databases/{db}/tables:
+    parameters:
+      - name: catalogName
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: db
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags:
+        - Catalogs
+      summary: List tables for configuring a table filter
+      description: Lists distinct table names and their saved table-filter match state for this database only, without applying catalog database-filter or table-filter. Matching uses Java regex full matching of database.table. The matched flag is false if no filter is configured. The catalog's configured table formats are preserved.
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Response'
+                  - type: object
+                    properties:
+                      result:
+                        type: array
+                        items:
+                          type: object
+                          required:
+                            - name
+                            - matched
+                          properties:
+                            name:
+                              type: string
+                            matched:
+                              type: boolean
   /api/ams/v1/catalogs/{catalogName}:
     parameters:
       - name: catalogName
@@ -200,15 +265,24 @@ paths:
         required: true
         schema:
           type: string
-        description: The job ID of the optimizer
+        description: The AMS resource ID shown as the optimizer ID, not the engine job ID.
     delete:
       tags:
         - Optimize
       summary: Release optimizer
-      description: Release an optimizer by job ID
+      description: >-
+        Release an AMS-managed optimizer. For dedicated YARN applications, AMS
+        confirms termination before returning success. A Spark YARN optimizer
+        without a registration can be released using its verified submission.
       responses:
         '200':
           description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Response'
+        '500':
+          description: Release failed or termination could not be confirmed
           content:
             application/json:
               schema:

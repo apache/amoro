@@ -27,7 +27,6 @@ import org.apache.amoro.process.ExecuteEngine;
 import org.apache.amoro.process.LocalProcess;
 import org.apache.amoro.process.TableProcess;
 import org.apache.amoro.server.optimizing.maintainer.TableMaintainerFactory;
-import org.apache.amoro.server.table.DefaultTableRuntime;
 import org.apache.amoro.shade.guava32.com.google.common.collect.Maps;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -57,9 +56,6 @@ public class DanglingDeleteFilesCleaningProcess extends TableProcess implements 
       AmoroTable<?> amoroTable = tableRuntime.loadTable();
       TableMaintainer tableMaintainer = TableMaintainerFactory.create(amoroTable, tableRuntime);
       summary = tableMaintainer.cleanDanglingDeleteFiles();
-      tableRuntime.updateState(
-          DefaultTableRuntime.CLEANUP_STATE_KEY,
-          cleanUp -> cleanUp.setLastDanglingDeleteFilesCleanTime(System.currentTimeMillis()));
     } catch (Throwable t) {
       LOG.error(
           "unexpected dangling delete files cleaning error of table {}",

@@ -29,11 +29,6 @@
     <name>Amoro Project Iceberg Format</name>
     <url>https://amoro.apache.org</url>
 
-    <properties>
-        <!-- Shared with mixed-format connectors that support older engines. -->
-        <iceberg.version>${connector-iceberg.version}</iceberg.version>
-    </properties>
-
     <dependencies>
         <dependency>
             <groupId>org.apache.amoro</groupId>
@@ -168,9 +163,11 @@
             <artifactId>rocksdbjni</artifactId>
         </dependency>
 
+        <!-- Test oracle for the previous estimator; no Lucene implementation is distributed. -->
         <dependency>
             <groupId>org.apache.lucene</groupId>
             <artifactId>lucene-core</artifactId>
+            <scope>test</scope>
         </dependency>
 
         <!-- test dependencies -->

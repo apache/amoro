@@ -307,7 +307,16 @@ public class DefaultTableService extends PersistentBase implements TableService 
     }
     initialized.complete(true);
     tableExplorerScheduler.scheduleAtFixedRate(
-        this::exploreTableRuntimes, 0, externalCatalogRefreshingInterval, TimeUnit.MILLISECONDS);
+        () -> {
+          try {
+            exploreTableRuntimes();
+          } catch (Throwable e) {
+            LOG.error("Failed to explore table runtimes, retry in the next cycle", e);
+          }
+        },
+        0,
+        externalCatalogRefreshingInterval,
+        TimeUnit.MILLISECONDS);
 
     if (isMasterSlaveMode && haContainer != null && bucketAssignStore != null) {
       // In master-slave mode, start periodic sync for assigned bucket tables
@@ -380,7 +389,8 @@ public class DefaultTableService extends PersistentBase implements TableService 
     }
     try {
       // Must use optimizingServiceServerInfo because AmsAssignService stores bucket assignments
-      // keyed by host:optimizingPort (from haContainer.getAliveNodes()), not host:tableServicePort.
+      // keyed by host:optimizingPort (the node key used in bucketAssignStore), not
+      // host:tableServicePort.
       AmsServerInfo currentServerInfo = haContainer.getOptimizingServiceServerInfo();
       if (currentServerInfo == null) {
         LOG.warn("Cannot get current server info, skip updating assigned bucketIds");
@@ -665,8 +675,7 @@ public class DefaultTableService extends PersistentBase implements TableService 
     externalCatalog
         .listDatabases()
         .forEach(
-            database -> {
-              try {
+            database ->
                 tableIdentifiersFutures.add(
                     CompletableFuture.supplyAsync(
                             () ->
@@ -679,12 +688,7 @@ public class DefaultTableService extends PersistentBase implements TableService 
                               LOG.error(
                                   "TableExplorer list tables in database {} error", database, ex);
                               throw new RuntimeException(ex);
-                            }));
-              } catch (RejectedExecutionException e) {
-                LOG.error(
-                    "The queue of table explorer is full, please increase the queue size or thread count.");
-              }
-            });
+                            })));
     Set<TableIdentity> tableIdentifiers =
         tableIdentifiersFutures.stream()
             .map(CompletableFuture::join)

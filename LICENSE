@@ -234,7 +234,6 @@
 
    amoro-common/src/main/java/org/apache/amoro/client/ClientPool.java
    amoro-common/src/main/java/org/apache/amoro/client/ClientPoolImpl.java
-   amoro-format-mixed/amoro-mixed-spark/v3.3/amoro-mixed-spark-3.3/src/main/java/org/apache/amoro/spark/SparkInternalRowWrapper.java
    amoro-format-mixed/amoro-mixed-spark/v3.4/amoro-mixed-spark-3.4/src/main/java/org/apache/amoro/spark/SparkInternalRowWrapper.java
    amoro-format-mixed/amoro-mixed-spark/v3.5/amoro-mixed-spark-3.5/src/main/java/org/apache/amoro/spark/SparkInternalRowWrapper.java
    from Apache Iceberg(https://github.com/apache/iceberg/) version 1.4.3
@@ -251,8 +250,6 @@
    amoro-format-mixed/amoro-mixed-flink/amoro-mixed-flink-common/src/main/java/org/apache/amoro/flink/util/ThreadLocalCache.java
    from Apache Flink(https://github.com/apache/flink/) version 1.18.1
 
-   amoro-format-mixed/amoro-mixed-spark/v3.3/amoro-mixed-spark-3.3/src/main/scala/org/apache/amoro/spark/sql/catalyst/parser/MixedFormatParserUtils.scala
-   amoro-format-mixed/amoro-mixed-spark/v3.3/amoro-mixed-spark-3.3/src/main/scala/org/apache/amoro/spark/sql/catalyst/parser/MixedFormatSqlExtensionsParser.scala
    amoro-format-mixed/amoro-mixed-spark/v3.4/amoro-mixed-spark-3.4/src/main/scala/org/apache/amoro/spark/sql/catalyst/parser/MixedFormatParserUtils.scala
    amoro-format-mixed/amoro-mixed-spark/v3.4/amoro-mixed-spark-3.4/src/main/scala/org/apache/amoro/spark/sql/catalyst/parser/MixedFormatSqlExtensionsParser.scala
    amoro-format-mixed/amoro-mixed-spark/v3.5/amoro-mixed-spark-3.5/src/main/scala/org/apache/amoro/spark/sql/catalyst/parser/MixedFormatParserUtils.scala
@@ -315,3 +312,15 @@
    use or other dealings in these Data Files or Software without prior
    written authorization of the copyright holder.
 
+
+-----------------------------------------------------------------------
+JSP standard resources used by distribution packaging
+-----------------------------------------------------------------------
+The five .xsd/.dtd files in tools/releasing/jsp-resources/ are unmodified
+GlassFish standard resources from commit
+371c9e1beb285a30bd4203ec86fde5729dbd06f9. Amoro selects CDDL-1.1 from their
+CDDL/GPL license choice. Original copyright and license headers are retained.
+See licenses-binary/LICENSE.CDDL-1.1 for the complete selected terms and
+tools/releasing/jsp-resources/README for upstream locations and checksums.
+These standard resources are consumed at runtime after packaging; they are
+included under the ASF small unmodified standard-resource exception.

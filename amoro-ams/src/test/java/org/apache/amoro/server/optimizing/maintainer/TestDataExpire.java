@@ -446,6 +446,57 @@ public class TestDataExpire extends ExecutorTestBase {
   }
 
   @Test
+  public void testFileLevelWithStringDateTimePattern() {
+    List<Record> retainedFile =
+        expireWithStringDateTimePattern(DataExpirationConfig.ExpireLevel.FILE);
+    // Only the file whose rows are all older than the boundary is removed.
+    Assert.assertEquals(retainedFile, readSortedBaseRecords(getMixedTable()));
+  }
+
+  @Test
+  public void testPartitionLevelWithStringDateTimePattern() {
+    expireWithStringDateTimePattern(DataExpirationConfig.ExpireLevel.PARTITION);
+    // The only partition still holds a row after the boundary, so nothing is removed.
+    Assert.assertEquals(4, readSortedBaseRecords(getMixedTable()).size());
+  }
+
+  /**
+   * Writes two files to an unpartitioned table whose expiration field is a string with the pattern
+   * "yyyy-MM-dd HH:mm" and expires data older than 2022-01-02 11:00.
+   *
+   * @return the records of the file that holds a row after the boundary
+   */
+  private List<Record> expireWithStringDateTimePattern(DataExpirationConfig.ExpireLevel level) {
+    assumeTrue(expireByStringDate() && !isKeyedTable() && !isPartitionedTable());
+    MixedTable table = getMixedTable();
+    table
+        .updateProperties()
+        .set(TableProperties.DATA_EXPIRATION_LEVEL, level.name())
+        .set(TableProperties.DATA_EXPIRATION_DATE_STRING_PATTERN, "yyyy-MM-dd HH:mm")
+        .commit();
+
+    Schema schema = table.schema();
+    // Every row of this file is older than the expiration boundary 2022-01-02 11:00.
+    List<Record> expiredFile =
+        Lists.newArrayList(
+            MixedDataTestHelpers.createRecord(schema, 1, "111", 0L, "2022-01-02 09:00"),
+            MixedDataTestHelpers.createRecord(schema, 2, "222", 0L, "2022-01-02 10:00"));
+    // This file holds a row after the boundary on the same day, so it must be kept.
+    List<Record> retainedFile =
+        Lists.newArrayList(
+            MixedDataTestHelpers.createRecord(schema, 3, "333", 0L, "2022-01-02 10:00"),
+            MixedDataTestHelpers.createRecord(schema, 4, "444", 0L, "2022-01-02 11:30"));
+    OptimizingTestHelpers.appendBase(
+        table, tableTestHelper().writeBaseStore(table, 0, expiredFile, false));
+    OptimizingTestHelpers.appendBase(
+        table, tableTestHelper().writeBaseStore(table, 0, retainedFile, false));
+
+    // The retention time is 1 day, so the boundary is 2022-01-02 11:00.
+    getMaintainerAndExpire(parseDataExpirationConfig(table), "2022-01-03T11:00:00.000");
+    return retainedFile;
+  }
+
+  @Test
   public void testBaseOnRule() {
     List<Record> records =
         Lists.newArrayList(

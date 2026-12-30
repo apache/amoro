@@ -40,23 +40,24 @@ public class CommonUnifiedCatalog implements UnifiedCatalog {
   private final Supplier<CatalogMeta> metaSupplier;
   // Client side catalog properties
   private final Map<String, String> clientProperties;
-  // Catalog properties after merging the server and client
-  private Map<String, String> catalogProperties;
-  private CatalogMeta meta;
-  private TableMetaStore tableMetaStore;
-  private Map<TableFormat, FormatCatalog> formatCatalogs = Maps.newHashMap();
+  private volatile CatalogState state;
+  // Only the thread running the initialization hook can see this candidate.
+  private CatalogState refreshingState;
 
   public CommonUnifiedCatalog(
       Supplier<CatalogMeta> catalogMetaSupplier, Map<String, String> properties) {
     CatalogMeta catalogMeta = catalogMetaSupplier.get();
     CatalogUtil.mergeCatalogProperties(catalogMeta, properties);
-    this.meta = catalogMeta;
     this.catalogName = catalogMeta.getCatalogName();
     this.metaStoreType = catalogMeta.getCatalogType();
-    this.tableMetaStore = CatalogUtil.buildMetaStore(catalogMeta);
     this.clientProperties = properties;
-    this.catalogProperties = catalogMeta.getCatalogProperties();
     this.metaSupplier = catalogMetaSupplier;
+    this.state =
+        new CatalogState(
+            catalogMeta,
+            catalogMeta.getCatalogProperties(),
+            CatalogUtil.buildMetaStore(catalogMeta),
+            Maps.newHashMap());
     initializeFormatCatalogs();
   }
 
@@ -67,10 +68,9 @@ public class CommonUnifiedCatalog implements UnifiedCatalog {
       TableMetaStore tableMetaStore) {
     this.catalogName = catalogName;
     this.metaStoreType = metaStoreType;
-    this.tableMetaStore = tableMetaStore;
     this.clientProperties = properties;
-    this.catalogProperties = properties;
     this.metaSupplier = null;
+    this.state = new CatalogState(null, properties, tableMetaStore, Maps.newHashMap());
     initializeFormatCatalogs();
   }
 
@@ -81,7 +81,7 @@ public class CommonUnifiedCatalog implements UnifiedCatalog {
 
   @Override
   public TableMetaStore authenticationContext() {
-    return this.tableMetaStore;
+    return currentState().tableMetaStore;
   }
 
   @Override
@@ -154,6 +154,7 @@ public class CommonUnifiedCatalog implements UnifiedCatalog {
           TableFormat.HIVE
         };
 
+    Map<TableFormat, FormatCatalog> formatCatalogs = currentState().formatCatalogs;
     Map<String, TableFormat> tableNameToFormat = Maps.newHashMap();
     for (TableFormat format : formats) {
       if (formatCatalogs.containsKey(format)) {
@@ -186,25 +187,41 @@ public class CommonUnifiedCatalog implements UnifiedCatalog {
 
   @Override
   public synchronized void refresh() {
-    if (metaSupplier != null) {
-      CatalogMeta newMeta = metaSupplier.get();
-      CatalogUtil.mergeCatalogProperties(newMeta, clientProperties);
-      if (newMeta.equals(this.meta)) {
-        return;
-      }
-      this.catalogProperties = newMeta.getCatalogProperties();
-      this.tableMetaStore = CatalogUtil.buildMetaStore(newMeta);
-      this.meta = newMeta;
-      this.initializeFormatCatalogs();
+    if (metaSupplier == null || refreshingState != null) {
+      return;
+    }
+    CatalogMeta newMeta = metaSupplier.get();
+    CatalogUtil.mergeCatalogProperties(newMeta, clientProperties);
+    if (newMeta.equals(state.meta)) {
+      return;
+    }
+    CatalogState candidate =
+        new CatalogState(
+            newMeta,
+            newMeta.getCatalogProperties(),
+            CatalogUtil.buildMetaStore(newMeta),
+            state.formatCatalogs);
+    refreshingState = candidate;
+    try {
+      initializeFormatCatalogs();
+      state = candidate;
+    } finally {
+      refreshingState = null;
     }
   }
 
   @Override
   public Map<String, String> properties() {
-    return catalogProperties;
+    return currentState().catalogProperties;
   }
 
-  protected void initializeFormatCatalogs() {
+  private CatalogState currentState() {
+    return Thread.holdsLock(this) && refreshingState != null ? refreshingState : state;
+  }
+
+  protected synchronized void initializeFormatCatalogs() {
+    CatalogState current = currentState();
+    Map<String, String> catalogProperties = current.catalogProperties;
     ServiceLoader<FormatCatalogFactory> loader = ServiceLoader.load(FormatCatalogFactory.class);
     String normalizedMetastoreType = CatalogUtil.normalizeMetastoreType(metaStoreType);
     Set<TableFormat> formats = CatalogUtil.tableFormats(normalizedMetastoreType, catalogProperties);
@@ -212,27 +229,43 @@ public class CommonUnifiedCatalog implements UnifiedCatalog {
     for (FormatCatalogFactory factory : loader) {
       if (formats.contains(factory.format())) {
         Map<String, String> formatCatalogProperties =
-            factory.convertCatalogProperties(
-                name(), normalizedMetastoreType, this.catalogProperties);
+            factory.convertCatalogProperties(name(), normalizedMetastoreType, catalogProperties);
         FormatCatalog catalog =
             factory.create(
-                name(), normalizedMetastoreType, formatCatalogProperties, tableMetaStore);
+                name(), normalizedMetastoreType, formatCatalogProperties, current.tableMetaStore);
         formatCatalogs.put(factory.format(), catalog);
       }
     }
-    this.formatCatalogs = formatCatalogs;
+    current.formatCatalogs = formatCatalogs;
   }
 
   /** get format catalogs as given format order */
   private Stream<FormatCatalog> formatCatalogAsOrder(TableFormat... formats) {
+    Map<TableFormat, FormatCatalog> formatCatalogs = currentState().formatCatalogs;
     return Stream.of(formats).filter(formatCatalogs::containsKey).map(formatCatalogs::get);
   }
 
   private FormatCatalog findFirstFormatCatalog(TableFormat... formats) {
-    return Stream.of(formats)
-        .filter(formatCatalogs::containsKey)
-        .map(formatCatalogs::get)
+    return formatCatalogAsOrder(formats)
         .findFirst()
         .orElseThrow(() -> new IllegalStateException("No format catalog found."));
+  }
+
+  private static final class CatalogState {
+    private final CatalogMeta meta;
+    private final Map<String, String> catalogProperties;
+    private final TableMetaStore tableMetaStore;
+    private volatile Map<TableFormat, FormatCatalog> formatCatalogs;
+
+    private CatalogState(
+        CatalogMeta meta,
+        Map<String, String> catalogProperties,
+        TableMetaStore tableMetaStore,
+        Map<TableFormat, FormatCatalog> formatCatalogs) {
+      this.meta = meta;
+      this.catalogProperties = catalogProperties;
+      this.tableMetaStore = tableMetaStore;
+      this.formatCatalogs = formatCatalogs;
+    }
   }
 }

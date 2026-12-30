@@ -19,6 +19,7 @@
 package org.apache.amoro.table.descriptor;
 
 import org.apache.amoro.process.ProcessStatus;
+import org.apache.amoro.shade.jackson2.com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.util.Map;
 
@@ -41,6 +42,7 @@ public class OptimizingProcessInfo {
   private FilesStatistics inputFiles;
   private FilesStatistics outputFiles;
   private Map<String, String> summary;
+  private boolean summaryOnly;
 
   public Long getTableId() {
     return tableId;
@@ -176,5 +178,15 @@ public class OptimizingProcessInfo {
 
   public void setSummary(Map<String, String> summary) {
     this.summary = summary;
+  }
+
+  /** Whether the descriptor provides a process summary without individual task details. */
+  @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+  public boolean isSummaryOnly() {
+    return summaryOnly;
+  }
+
+  public void setSummaryOnly(boolean summaryOnly) {
+    this.summaryOnly = summaryOnly;
   }
 }

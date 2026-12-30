@@ -18,8 +18,12 @@
 
 package org.apache.amoro.server.process.iceberg;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 import org.apache.amoro.Action;
 import org.apache.amoro.IcebergActions;
@@ -96,6 +100,28 @@ public class TestIcebergProcessFactory {
         "clean-dangling-delete-files", IcebergActions.CLEAN_DANGLING_DELETE, false, 0);
     assertTriggerDisabled("expire-data", IcebergActions.EXPIRE_DATA, false, 0);
     assertTriggerDisabled("auto-create-tags", IcebergActions.AUTO_CREATE_TAGS, false, 0);
+  }
+
+  @Test
+  public void testStampTriggerTimeWhenTriggered() {
+    IcebergProcessFactory factory = new IcebergProcessFactory();
+    Map<String, String> properties = new HashMap<>();
+    properties.put("expire-snapshots.enabled", "true");
+    properties.put("expire-snapshots.interval", "1h");
+    factory.open(properties);
+    factory.availableExecuteEngines(Arrays.asList(mock(LocalExecutionEngine.class)));
+
+    // Due (never triggered before): trigger passes and stamps the trigger time immediately,
+    // so the next fixed-rate wake-up (exactly one interval later) passes the gate check.
+    TableRuntime dueRuntime = createRuntime("expire-snapshots", true, 0L);
+    Assert.assertTrue(factory.trigger(dueRuntime, IcebergActions.EXPIRE_SNAPSHOTS).isPresent());
+    verify(dueRuntime).updateState(eq(DefaultTableRuntime.CLEANUP_STATE_KEY), any());
+
+    // Not due (triggered recently): skipped, and no stamping happens.
+    TableRuntime notDueRuntime =
+        createRuntime("expire-snapshots", true, System.currentTimeMillis());
+    Assert.assertFalse(factory.trigger(notDueRuntime, IcebergActions.EXPIRE_SNAPSHOTS).isPresent());
+    verify(notDueRuntime, never()).updateState(any(), any());
   }
 
   @Test

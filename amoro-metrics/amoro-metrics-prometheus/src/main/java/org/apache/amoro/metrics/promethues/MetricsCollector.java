@@ -99,9 +99,12 @@ public class MetricsCollector extends Collector {
     for (MetricKey key : keys) {
       Metric metric = registeredMetrics.get(key);
 
+      // Equal definitions may declare tags in different orders; use the family's label order.
+      List<String> labelValues =
+          define.getTags().stream().map(key::valueOfTag).collect(Collectors.toList());
       MetricFamilySamples.Sample sample =
           new MetricFamilySamples.Sample(
-              PREFIX + define.getName(), define.getTags(), key.valueOfTags(), covertValue(metric));
+              PREFIX + define.getName(), define.getTags(), labelValues, covertValue(metric));
       samples.add(sample);
     }
 

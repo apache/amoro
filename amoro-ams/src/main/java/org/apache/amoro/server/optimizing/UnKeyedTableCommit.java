@@ -252,7 +252,8 @@ public class UnKeyedTableCommit {
             });
     try {
       Transaction transaction =
-          IcebergMaintenanceCompatibility.forUpdate(table.asUnkeyedTable()).newTransaction();
+          IcebergMaintenanceCompatibility.forUpdate(table.asUnkeyedTable(), targetSequenceNumber())
+              .newTransaction();
       if (removedDeleteFiles.isEmpty() && !addedDeleteFiles.isEmpty()) {
         /* In order to avoid the validation in
         {@link org.apache.iceberg.BaseRewriteFiles#validateReplacedAndAddedFiles} which will throw
@@ -277,6 +278,12 @@ public class UnKeyedTableCommit {
       LOG.warn("Failed to commit table {}.", table.id(), e);
       throw new OptimizingCommitException("unexpected commit error ", e);
     }
+  }
+
+  private long targetSequenceNumber() {
+    return targetSnapshotId == Constants.INVALID_SNAPSHOT_ID
+        ? Long.MAX_VALUE
+        : table.asUnkeyedTable().snapshot(targetSnapshotId).sequenceNumber();
   }
 
   private void rewriteDataFiles(
@@ -305,8 +312,9 @@ public class UnKeyedTableCommit {
     RewriteFiles rewriteFiles =
         transaction.newRewrite().scanManifestsWith(IcebergThreadPools.getCommitExecutor());
     if (targetSnapshotId != Constants.INVALID_SNAPSHOT_ID) {
-      long sequenceNumber = table.asUnkeyedTable().snapshot(targetSnapshotId).sequenceNumber();
-      rewriteFiles.validateFromSnapshot(targetSnapshotId).dataSequenceNumber(sequenceNumber);
+      rewriteFiles
+          .validateFromSnapshot(targetSnapshotId)
+          .dataSequenceNumber(targetSequenceNumber());
     }
     removedDataFiles.forEach(rewriteFiles::deleteFile);
     addedDataFiles.forEach(rewriteFiles::addFile);
