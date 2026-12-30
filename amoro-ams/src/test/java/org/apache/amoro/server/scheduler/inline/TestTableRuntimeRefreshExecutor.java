@@ -212,4 +212,38 @@ public class TestTableRuntimeRefreshExecutor extends AMSTableTestBase {
     dropTable();
     dropDatabase();
   }
+
+  @Test
+  public void testGetNextExecutingTimeWithoutPositiveMinorInterval() {
+    createDatabase();
+    createTable();
+
+    // Get the original table runtime
+    DefaultTableRuntime baseRuntime =
+        (DefaultTableRuntime) tableService().getRuntime(serverTableIdentifier().getId());
+    TableRuntimeRefreshExecutor executor =
+        new TableRuntimeRefreshExecutor(tableService(), 1, INTERVAL, MAX_PENDING_PARTITIONS);
+
+    // Create a tableRuntime instance with adaptive interval disabled
+    OptimizingConfig config = createOptimizingConfig(0, STEP);
+    TestTableRuntime tableRuntime = new TestTableRuntime(baseRuntime.store(), config);
+
+    // Test 1: A negative minor trigger interval turns the time-based minor trigger off, and 0 or 1
+    // ms gives a delay of 0 ms. The refresh should fall back to INTERVAL instead of running again
+    // at once.
+    for (int minorLeastInterval : new int[] {-MINOR_LEAST_INTERVAL, -1, 0, 1}) {
+      config.setMinorLeastInterval(minorLeastInterval);
+      Assert.assertEquals(
+          "minor trigger interval: " + minorLeastInterval,
+          INTERVAL,
+          executor.getNextExecutingTime(tableRuntime));
+    }
+
+    // Test 2: A short positive minor trigger interval still shortens the refresh interval
+    config.setMinorLeastInterval(1000);
+    Assert.assertEquals(800L, executor.getNextExecutingTime(tableRuntime));
+
+    dropTable();
+    dropDatabase();
+  }
 }
