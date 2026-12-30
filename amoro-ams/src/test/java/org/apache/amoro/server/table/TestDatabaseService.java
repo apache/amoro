@@ -19,12 +19,16 @@
 package org.apache.amoro.server.table;
 
 import static org.apache.amoro.TableTestHelper.TEST_DB_NAME;
+import static org.apache.amoro.TableTestHelper.TEST_TABLE_NAME;
 import static org.apache.amoro.catalog.CatalogTestHelper.TEST_CATALOG_NAME;
 
 import org.apache.amoro.BasicTableTestHelper;
+import org.apache.amoro.ServerTableIdentifier;
 import org.apache.amoro.TableFormat;
 import org.apache.amoro.TableTestHelper;
 import org.apache.amoro.TestedCatalogs;
+import org.apache.amoro.api.CatalogMeta;
+import org.apache.amoro.api.TableMeta;
 import org.apache.amoro.catalog.CatalogTestHelper;
 import org.apache.amoro.exception.AlreadyExistsException;
 import org.apache.amoro.exception.IllegalMetadataException;
@@ -36,6 +40,8 @@ import org.junit.Assume;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
+
+import java.io.IOException;
 
 @RunWith(Parameterized.class)
 public class TestDatabaseService extends AMSTableTestBase {
@@ -85,5 +91,39 @@ public class TestDatabaseService extends AMSTableTestBase {
     Assert.assertThrows(IllegalMetadataException.class, () -> catalog.dropDatabase(TEST_DB_NAME));
     dropTable();
     catalog.dropDatabase(TEST_DB_NAME);
+  }
+
+  @Test
+  public void testTableCountIsScopedByCatalog() throws IOException {
+    String otherCatalogName = "other_" + TEST_CATALOG_NAME;
+    CatalogMeta otherCatalogMeta = catalogTestHelper().buildCatalogMeta(temp.newFolder().getPath());
+    otherCatalogMeta.setCatalogName(otherCatalogName);
+    CATALOG_MANAGER.createCatalog(otherCatalogMeta);
+    InternalCatalog catalog = CATALOG_MANAGER.getInternalCatalog(TEST_CATALOG_NAME);
+    InternalCatalog otherCatalog = CATALOG_MANAGER.getInternalCatalog(otherCatalogName);
+
+    // Both catalogs have a database of the same name with one table in it.
+    TableMeta otherTableMeta = new TableMeta(tableMeta());
+    otherTableMeta.getTableIdentifier().setCatalog(otherCatalogName);
+    otherCatalog.createDatabase(TEST_DB_NAME);
+    otherCatalog.createTable(
+        new TableMetadata(
+            ServerTableIdentifier.of(
+                otherCatalogName, TEST_DB_NAME, TEST_TABLE_NAME, catalogTestHelper().tableFormat()),
+            otherTableMeta,
+            otherCatalogMeta));
+    catalog.createDatabase(TEST_DB_NAME);
+    catalog.createTable(tableMetadata());
+
+    // Dropping the table of one catalog must not change the table count of the other catalog.
+    otherCatalog.dropTable(TEST_DB_NAME, TEST_TABLE_NAME);
+    Assert.assertThrows(IllegalMetadataException.class, () -> catalog.dropDatabase(TEST_DB_NAME));
+    Assert.assertEquals(Integer.valueOf(1), catalog.getTableCount(TEST_DB_NAME));
+    Assert.assertEquals(Integer.valueOf(0), otherCatalog.getTableCount(TEST_DB_NAME));
+    otherCatalog.dropDatabase(TEST_DB_NAME);
+
+    catalog.dropTable(TEST_DB_NAME, TEST_TABLE_NAME);
+    catalog.dropDatabase(TEST_DB_NAME);
+    CATALOG_MANAGER.dropCatalog(otherCatalogName);
   }
 }
