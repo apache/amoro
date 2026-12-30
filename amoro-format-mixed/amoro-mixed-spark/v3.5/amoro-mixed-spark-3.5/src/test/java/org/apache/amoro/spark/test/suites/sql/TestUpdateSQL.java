@@ -30,12 +30,18 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import java.util.Map;
 import java.util.stream.Stream;
 
 // TODO: @jinsilei
 @EnableCatalogSelect
 @EnableCatalogSelect.SelectCatalog(byTableFormat = true)
 public class TestUpdateSQL extends MixedTableTestBase {
+
+  @Override
+  protected Map<String, String> sparkSessionConfig() {
+    return mixedFormatOnlySparkSessionConfig();
+  }
 
   public static Stream<Arguments> testUpdate() {
     return Stream.of(
