@@ -106,13 +106,14 @@ jobs:
         run: |
           ./mvnw clean test -pl amoro-format-paimon -am -B -ntp \
             -Pjava17,scala-2.13 \
-            -Dtest=TestPaimonSnapshotExpiration,TestPaimonTableRefresh \
+            -Dtest=TestPaimonSnapshotExpiration,TestPaimonTableRefresh,TestPaimonFileStatistics \
             -Dsurefire.failIfNoSpecifiedTests=false
           python3 - <<'PYTHON'
           import xml.etree.ElementTree as ET
           for test_class in (
               'org.apache.amoro.formats.paimon.process.TestPaimonSnapshotExpiration',
               'org.apache.amoro.formats.paimon.TestPaimonTableRefresh',
+              'org.apache.amoro.formats.paimon.TestPaimonFileStatistics',
           ):
               report = ET.parse(f'amoro-format-paimon/target/surefire-reports/TEST-{test_class}.xml').getroot()
               assert int(report.get('tests', '0')) > 0, f'{test_class} did not run'

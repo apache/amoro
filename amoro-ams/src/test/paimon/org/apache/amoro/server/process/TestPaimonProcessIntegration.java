@@ -23,29 +23,41 @@ import org.apache.amoro.PaimonActions;
 import org.apache.amoro.ServerTableIdentifier;
 import org.apache.amoro.TableFormat;
 import org.apache.amoro.TableRuntime;
+import org.apache.amoro.catalog.CatalogTestHelpers;
 import org.apache.amoro.config.Configurations;
 import org.apache.amoro.formats.paimon.PaimonCatalog;
 import org.apache.amoro.formats.paimon.PaimonCatalogFactory;
+import org.apache.amoro.formats.paimon.PaimonTable;
 import org.apache.amoro.formats.paimon.process.PaimonProcessFactory;
 import org.apache.amoro.formats.paimon.process.PaimonSnapshotsExpiringProcess;
+import org.apache.amoro.metrics.Gauge;
+import org.apache.amoro.metrics.MetricRegistry;
 import org.apache.amoro.process.ActionCoordinator;
 import org.apache.amoro.process.LocalExecutionEngine;
 import org.apache.amoro.process.ProcessFactory;
 import org.apache.amoro.process.ProcessStatus;
 import org.apache.amoro.process.TableProcess;
+import org.apache.amoro.properties.CatalogMetaProperties;
 import org.apache.amoro.server.DefaultOptimizingService;
+import org.apache.amoro.server.catalog.CatalogBuilder;
 import org.apache.amoro.server.catalog.CatalogManager;
 import org.apache.amoro.server.catalog.ServerCatalog;
+import org.apache.amoro.server.dashboard.OverviewManager;
 import org.apache.amoro.server.dashboard.ServerTableDescriptor;
+import org.apache.amoro.server.dashboard.model.OverviewTopTableItem;
 import org.apache.amoro.server.manager.AbstractPluginManager;
 import org.apache.amoro.server.manager.PluginConfiguration;
+import org.apache.amoro.server.optimizing.OptimizingStatus;
 import org.apache.amoro.server.persistence.PersistentBase;
 import org.apache.amoro.server.persistence.TableRuntimeMeta;
 import org.apache.amoro.server.persistence.mapper.TableMetaMapper;
 import org.apache.amoro.server.persistence.mapper.TableProcessMapper;
+import org.apache.amoro.server.persistence.mapper.TableRuntimeMapper;
+import org.apache.amoro.server.scheduler.inline.TableRuntimeRefreshExecutor;
 import org.apache.amoro.server.table.DefaultActionCoordinator;
 import org.apache.amoro.server.table.DefaultTableRuntimeFactory;
 import org.apache.amoro.server.table.DefaultTableRuntimeStore;
+import org.apache.amoro.server.table.DefaultTableService;
 import org.apache.amoro.server.table.DerbyPersistence;
 import org.apache.amoro.server.table.TableManager;
 import org.apache.amoro.server.table.TableService;
@@ -59,6 +71,7 @@ import org.apache.paimon.catalog.Catalog;
 import org.apache.paimon.catalog.Identifier;
 import org.apache.paimon.data.GenericRow;
 import org.apache.paimon.data.InternalRow;
+import org.apache.paimon.options.ExpireConfig;
 import org.apache.paimon.schema.Schema;
 import org.apache.paimon.schema.SchemaChange;
 import org.apache.paimon.table.FileStoreTable;
@@ -79,6 +92,7 @@ import org.junit.platform.engine.discovery.DiscoverySelectors;
 import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
 import org.junit.platform.launcher.core.LauncherFactory;
 import org.junit.platform.launcher.listeners.SummaryGeneratingListener;
+import org.mockito.AdditionalAnswers;
 import org.mockito.Mockito;
 
 import java.lang.reflect.Field;
@@ -88,6 +102,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -122,6 +137,7 @@ class TestPaimonProcessIntegration extends PersistentBase {
   private final AwaitableEngine engine = new AwaitableEngine();
   private Catalog nativeCatalog;
   private PaimonCatalog catalog;
+  private final TableRuntimeMeta meta = new TableRuntimeMeta();
   private TableRuntime runtime;
   private AwaitableService service;
   private ServerTableDescriptor descriptor;
@@ -129,6 +145,7 @@ class TestPaimonProcessIntegration extends PersistentBase {
   private CountDownLatch releaseLoad;
   private boolean gateLocalLoad;
   private TableService scheduledTables;
+  private TableService summaryTables;
   private CountDownLatch nativeReadEntered;
   private CountDownLatch releaseNativeRead;
   private boolean closed;
@@ -180,7 +197,6 @@ class TestPaimonProcessIntegration extends PersistentBase {
         });
     TableRuntimeFactory.TableRuntimeCreator creator =
         runtimeFactory.accept(identifier, Map.of()).orElseThrow();
-    TableRuntimeMeta meta = new TableRuntimeMeta();
     meta.setTableId(identifier.getId());
     meta.setGroupName("default");
     meta.setStatusCode(0);
@@ -214,6 +230,9 @@ class TestPaimonProcessIntegration extends PersistentBase {
     if (scheduledTables != null) {
       Mockito.when(scheduledTables.contains(identifier.getId())).thenReturn(false);
     }
+    if (summaryTables != null) {
+      summaryTables.dispose();
+    }
     factory.stopObserving();
     if (service != null) {
       service
@@ -246,6 +265,254 @@ class TestPaimonProcessIntegration extends PersistentBase {
     }
     closed = true;
     resourcesCleared.complete(null);
+  }
+
+  @Test
+  void paimonRuntimeRefreshesOverviewAndSummaryMetrics() throws Exception {
+    Identifier id = Identifier.create("db", "tbl");
+    FileStoreTable table = (FileStoreTable) nativeCatalog.getTable(id);
+    Assertions.assertNull(table.options().get("table-summary.enabled"));
+    append(table, 1);
+    append(table, 2, 3);
+    long bytes =
+        table.store().newScan().plan().files().stream().mapToLong(e -> e.file().fileSize()).sum();
+    Assertions.assertTrue(bytes > 0);
+
+    OverviewManager overview = new OverviewManager(10, Duration.ZERO);
+    overview.refresh();
+    int count = overview.getTotalTableCount();
+    long size = overview.getTotalDataSize();
+    long idle = overview.getOptimizingStatus().get(OverviewManager.STATUS_IDLE);
+    MetricRegistry registry = registerSummaryRuntime(table);
+    try {
+      refreshPaimonRuntime();
+      OverviewTopTableItem item = refreshOverviewItem(overview);
+      Assertions.assertEquals(2, item.getFileCount());
+      Assertions.assertEquals(bytes, item.getTableSize());
+      Assertions.assertEquals(bytes / 2, item.getAverageFileSize());
+      Assertions.assertEquals(-1, item.getHealthScore());
+      Assertions.assertEquals(count + 1, overview.getTotalTableCount());
+      Assertions.assertEquals(size + bytes, overview.getTotalDataSize());
+      Assertions.assertEquals(
+          idle, overview.getOptimizingStatus().get(OverviewManager.STATUS_IDLE));
+      Assertions.assertEquals(OptimizingStatus.IDLE.getCode(), meta.getStatusCode());
+      Assertions.assertEquals(2, gauge(registry, "table_summary_total_files"));
+      Assertions.assertEquals(2, gauge(registry, "table_summary_data_files"));
+      Assertions.assertEquals(bytes, gauge(registry, "table_summary_total_files_size"));
+      Assertions.assertEquals(bytes, gauge(registry, "table_summary_data_files_size"));
+      Assertions.assertEquals(3, gauge(registry, "table_summary_total_records"));
+      Assertions.assertEquals(3, gauge(registry, "table_summary_data_files_records"));
+      Assertions.assertEquals(2, gauge(registry, "table_summary_snapshots"));
+      Assertions.assertEquals(
+          7,
+          registry.getMetrics().keySet().stream()
+              .filter(key -> key.getDefine().getName().startsWith("table_summary_"))
+              .count());
+
+      // Expiration changes the retained snapshot count without a new commit.
+      table
+          .newExpireSnapshots()
+          .config(ExpireConfig.builder().snapshotRetainMax(1).build())
+          .expire();
+      refreshPaimonRuntime();
+      Assertions.assertEquals(1, gauge(registry, "table_summary_snapshots"));
+      Assertions.assertEquals(bytes, gauge(registry, "table_summary_total_files_size"));
+    } finally {
+      runtime.unregisterMetric();
+    }
+    Assertions.assertTrue(registry.getMetrics().isEmpty());
+  }
+
+  @Test
+  void paimonSummaryRepairsStaleOverviewOnNextRefreshOfSameSnapshot() throws Exception {
+    FileStoreTable table = (FileStoreTable) nativeCatalog.getTable(Identifier.create("db", "tbl"));
+    append(table, 1);
+    long oldBytes = table.store().newScan().plan().files().get(0).file().fileSize();
+    append(table, 2);
+    OverviewManager overview = new OverviewManager(10, Duration.ZERO);
+    CountDownLatch secondLoad = new CountDownLatch(1);
+    CountDownLatch resume = new CountDownLatch(1);
+    MetricRegistry registry = registerSummaryRuntime(table);
+    Mockito.doAnswer(call -> secondLoad.getCount() > 0)
+        .when(summaryTables)
+        .contains(identifier.getId());
+    Mockito.doCallRealMethod()
+        .doAnswer(
+            call -> {
+              secondLoad.countDown();
+              awaitGate(resume);
+              return call.callRealMethod();
+            })
+        .when(summaryTables)
+        .loadFreshTable(identifier);
+    try {
+      long bytes;
+      TableRuntimeRefreshExecutor refresh = summaryExecutor();
+      try {
+        refresh.initialize(List.of(runtime));
+        awaitGate(secondLoad);
+        OverviewTopTableItem current = refreshOverviewItem(overview);
+        bytes = current.getTableSize();
+        Assertions.assertEquals(2, current.getFileCount());
+        Assertions.assertTrue(bytes > oldBytes);
+        Assertions.assertEquals(2, gauge(registry, "table_summary_total_files"));
+        Assertions.assertEquals(bytes, gauge(registry, "table_summary_total_files_size"));
+
+        // A previous owner finishes late and overwrites only the persisted view.
+        TableRuntimeMeta stale = meta.copy();
+        stale.getTableSummary().setTotalFileCount(1);
+        stale.getTableSummary().setTotalFileSize(oldBytes);
+        stale.setBucketId("0007");
+        stale.getTableConfig().put("other-option", "preserved");
+        doAs(TableRuntimeMapper.class, mapper -> mapper.updateRuntime(stale));
+        OverviewTopTableItem overwritten = refreshOverviewItem(overview);
+        Assertions.assertEquals(1, overwritten.getFileCount());
+        Assertions.assertEquals(oldBytes, overwritten.getTableSize());
+      } finally {
+        resume.countDown();
+        refresh.dispose();
+      }
+      OverviewTopTableItem repaired = refreshOverviewItem(overview);
+      Assertions.assertEquals(2, repaired.getFileCount());
+      Assertions.assertEquals(bytes, repaired.getTableSize());
+      TableRuntimeMeta persisted =
+          getAs(TableRuntimeMapper.class, mapper -> mapper.selectRuntime(identifier.getId()));
+      Assertions.assertEquals("0007", persisted.getBucketId());
+      Assertions.assertEquals("preserved", persisted.getTableConfig().get("other-option"));
+      Assertions.assertEquals(2, gauge(registry, "table_summary_total_files"));
+      Assertions.assertEquals(bytes, gauge(registry, "table_summary_total_files_size"));
+    } finally {
+      runtime.unregisterMetric();
+    }
+  }
+
+  private static OverviewTopTableItem refreshOverviewItem(OverviewManager overview) {
+    overview.refresh();
+    return overview.getAllTopTableItem().stream()
+        .filter(t -> t.getTableName().equals("catalog.db.tbl"))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  @Test
+  void paimonSummaryFollowsTableOptionChanges() throws Exception {
+    Identifier id = Identifier.create("db", "tbl");
+    nativeCatalog.alterTable(id, SchemaChange.setOption("table-summary.enabled", "false"), false);
+    FileStoreTable table = (FileStoreTable) nativeCatalog.getTable(id);
+    OverviewManager overview = new OverviewManager(10, Duration.ZERO);
+    overview.refresh();
+    int count = overview.getTotalTableCount();
+    MetricRegistry registry = registerSummaryRuntime(table);
+    try {
+      refreshPaimonRuntime();
+      Assertions.assertTrue(
+          registry.getMetrics().keySet().stream()
+              .noneMatch(key -> key.getDefine().getName().startsWith("table_summary_")));
+      overview.refresh();
+      Assertions.assertEquals(count + 1, overview.getTotalTableCount());
+      Assertions.assertTrue(
+          overview.getAllTopTableItem().stream()
+              .noneMatch(item -> item.getTableName().equals("catalog.db.tbl")));
+
+      nativeCatalog.alterTable(id, SchemaChange.removeOption("table-summary.enabled"), false);
+      refreshPaimonRuntime();
+      Assertions.assertEquals(0, gauge(registry, "table_summary_total_files"));
+      Assertions.assertEquals(0, gauge(registry, "table_summary_snapshots"));
+      overview.refresh();
+      Assertions.assertTrue(
+          overview.getAllTopTableItem().stream()
+              .anyMatch(
+                  item ->
+                      item.getTableName().equals("catalog.db.tbl") && item.getFileCount() == 0));
+      append(table, 1);
+      refreshPaimonRuntime();
+      Assertions.assertEquals(1, gauge(registry, "table_summary_total_files"));
+
+      nativeCatalog.alterTable(id, SchemaChange.setOption("table-summary.enabled", "false"), false);
+      append(table, 2);
+      refreshPaimonRuntime();
+      Assertions.assertEquals(1, gauge(registry, "table_summary_total_files"));
+      Assertions.assertEquals(1, meta.getTableSummary().getTotalFileCount());
+      nativeCatalog.alterTable(id, SchemaChange.setOption("table-summary.enabled", "true"), false);
+
+      // A failed read must neither publish partial values nor cache the new snapshot.
+      FileStoreTable unavailable =
+          Mockito.mock(
+              FileStoreTable.class, AdditionalAnswers.delegatesTo(nativeCatalog.getTable(id)));
+      Mockito.doThrow(new IllegalStateException("Manifest store unavailable"))
+          .when(unavailable)
+          .store();
+      Mockito.doReturn(new PaimonTable(identifier.getIdentifier(), unavailable))
+          .doCallRealMethod()
+          .when(summaryTables)
+          .loadFreshTable(identifier);
+      refreshPaimonRuntime();
+      Mockito.verify(unavailable).store();
+      Assertions.assertEquals(1, gauge(registry, "table_summary_total_files"));
+      Assertions.assertEquals(1, gauge(registry, "table_summary_snapshots"));
+      overview.refresh();
+      Assertions.assertTrue(
+          overview.getAllTopTableItem().stream()
+              .anyMatch(
+                  item ->
+                      item.getTableName().equals("catalog.db.tbl") && item.getFileCount() == 1));
+      refreshPaimonRuntime();
+      Assertions.assertEquals(2, gauge(registry, "table_summary_total_files"));
+      Assertions.assertEquals(2, gauge(registry, "table_summary_snapshots"));
+    } finally {
+      runtime.unregisterMetric();
+    }
+  }
+
+  private MetricRegistry registerSummaryRuntime(FileStoreTable table) {
+    // A separate cached catalog must see option changes made by the writer's catalog.
+    Configurations config = new Configurations();
+    ServerCatalog reader =
+        CatalogBuilder.buildServerCatalog(
+            CatalogTestHelpers.buildCatalogMeta(
+                "catalog",
+                CatalogMetaProperties.CATALOG_TYPE_HADOOP,
+                new HashMap<>(Map.of("warehouse", warehouse.toString(), "cache-enabled", "true")),
+                TableFormat.PAIMON),
+            config);
+    CatalogManager manager = Mockito.mock(CatalogManager.class);
+    Mockito.when(manager.getServerCatalog("catalog")).thenReturn(reader);
+    summaryTables =
+        Mockito.spy(new DefaultTableService(config, manager, new DefaultTableRuntimeFactory()));
+    meta.setTableConfig(table.options());
+    meta.setStatusCode(OptimizingStatus.IDLE.getCode());
+    doAs(TableRuntimeMapper.class, mapper -> mapper.insertRuntime(meta));
+    MetricRegistry registry = new MetricRegistry();
+    runtime.registerMetric(registry);
+    return registry;
+  }
+
+  private static long gauge(MetricRegistry registry, String name) {
+    return registry.getMetrics().entrySet().stream()
+        .filter(e -> name.equals(e.getKey().getDefine().getName()))
+        .mapToLong(e -> ((Gauge<?>) e.getValue()).getValue().longValue())
+        .findFirst()
+        .orElseThrow(() -> new AssertionError("Missing gauge " + name));
+  }
+
+  private void refreshPaimonRuntime() {
+    // Admit one scheduled refresh and prevent the next periodic run.
+    Mockito.doReturn(true, false).when(summaryTables).contains(identifier.getId());
+    TableRuntimeRefreshExecutor refresh = summaryExecutor();
+    try {
+      refresh.initialize(List.of(runtime));
+    } finally {
+      refresh.dispose();
+    }
+  }
+
+  private TableRuntimeRefreshExecutor summaryExecutor() {
+    return new TableRuntimeRefreshExecutor(summaryTables, 1, 10, 10) {
+      @Override
+      protected long getStartDelay() {
+        return 0;
+      }
+    };
   }
 
   @Test
@@ -841,11 +1108,13 @@ class TestPaimonProcessIntegration extends PersistentBase {
     return Math.max(0, table.snapshotManager().latestSnapshotId() - earliest - 1);
   }
 
-  private static void append(FileStoreTable table, int id) throws Exception {
+  private static void append(FileStoreTable table, int... ids) throws Exception {
     BatchWriteBuilder builder = table.newBatchWriteBuilder();
     try (BatchTableWrite write = builder.newWrite();
         BatchTableCommit commit = builder.newCommit()) {
-      write.write(GenericRow.of(id));
+      for (int id : ids) {
+        write.write(GenericRow.of(id));
+      }
       commit.commit(write.prepareCommit());
     }
   }

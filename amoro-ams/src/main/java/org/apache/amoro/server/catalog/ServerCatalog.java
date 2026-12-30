@@ -98,6 +98,10 @@ public abstract class ServerCatalog extends PersistentBase {
 
   public abstract AmoroTable<?> loadTable(String database, String tableName);
 
+  public AmoroTable<?> loadFreshTable(String database, String tableName) {
+    return loadTable(database, tableName);
+  }
+
   public void dispose() {
     // do resource clean up
   }

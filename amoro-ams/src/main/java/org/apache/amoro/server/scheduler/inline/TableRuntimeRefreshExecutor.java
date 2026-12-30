@@ -33,6 +33,7 @@ import org.apache.amoro.server.optimizing.OptimizingStatus;
 import org.apache.amoro.server.scheduler.PeriodicTableScheduler;
 import org.apache.amoro.server.table.DefaultTableRuntime;
 import org.apache.amoro.server.table.TableService;
+import org.apache.amoro.server.table.TableSummaryProviders;
 import org.apache.amoro.server.utils.IcebergTableUtil;
 import org.apache.amoro.shade.guava32.com.google.common.annotations.VisibleForTesting;
 import org.apache.amoro.shade.guava32.com.google.common.base.Preconditions;
@@ -53,6 +54,11 @@ public class TableRuntimeRefreshExecutor extends PeriodicTableScheduler {
   }
 
   @Override
+  protected boolean formatSupported(TableFormat format) {
+    return super.formatSupported(format) || TableSummaryProviders.supports(format);
+  }
+
+  @Override
   protected boolean enabled(TableRuntime tableRuntime) {
     return tableRuntime instanceof DefaultTableRuntime;
   }
@@ -60,6 +66,9 @@ public class TableRuntimeRefreshExecutor extends PeriodicTableScheduler {
   @Override
   protected long getNextExecutingTime(TableRuntime tableRuntime) {
     DefaultTableRuntime defaultTableRuntime = (DefaultTableRuntime) tableRuntime;
+    if (defaultTableRuntime.hasIndependentSummary()) {
+      return interval;
+    }
 
     if (defaultTableRuntime.getOptimizingConfig().isRefreshTableAdaptiveEnabled(interval)) {
       long newInterval = defaultTableRuntime.getLatestRefreshInterval();
@@ -133,6 +142,9 @@ public class TableRuntimeRefreshExecutor extends PeriodicTableScheduler {
   public void handleConfigChanged(TableRuntime tableRuntime, TableConfiguration originalConfig) {
     Preconditions.checkArgument(tableRuntime instanceof DefaultTableRuntime);
     DefaultTableRuntime defaultTableRuntime = (DefaultTableRuntime) tableRuntime;
+    if (defaultTableRuntime.hasIndependentSummary()) {
+      return;
+    }
     // After disabling self-optimizing, close the currently running optimizing process.
     if (originalConfig.getOptimizingConfig().isEnabled()
         && !tableRuntime.getTableConfiguration().getOptimizingConfig().isEnabled()) {
@@ -154,6 +166,11 @@ public class TableRuntimeRefreshExecutor extends PeriodicTableScheduler {
     try {
       Preconditions.checkArgument(tableRuntime instanceof DefaultTableRuntime);
       DefaultTableRuntime defaultTableRuntime = (DefaultTableRuntime) tableRuntime;
+
+      if (defaultTableRuntime.hasIndependentSummary()) {
+        defaultTableRuntime.refreshTableSummary(loadFreshTable(tableRuntime));
+        return;
+      }
 
       long lastOptimizedSnapshotId = defaultTableRuntime.getLastOptimizedSnapshotId();
       long lastOptimizedChangeSnapshotId = defaultTableRuntime.getLastOptimizedChangeSnapshotId();

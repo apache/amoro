@@ -363,6 +363,12 @@ public class DefaultTableService extends PersistentBase implements TableService 
   }
 
   @Override
+  public AmoroTable<?> loadFreshTable(ServerTableIdentifier identifier) {
+    ServerCatalog catalog = catalogManager.getServerCatalog(identifier.getCatalog());
+    return catalog.loadFreshTable(identifier.getDatabase(), identifier.getTableName());
+  }
+
+  @Override
   public void dispose() {
     tableExplorerScheduler.shutdown();
     if (bucketTableSyncScheduler != null) {

@@ -140,6 +140,28 @@ public class DefaultTableRuntimeStore extends PersistentBase implements TableRun
     return new TableRuntimeOperationImpl();
   }
 
+  @Override
+  public void syncFileStatistics(int count, long size) {
+    synchronizedInvoke(
+        () -> {
+          // A late writer can replace the persisted summary even when the snapshot hasn't changed.
+          TableRuntimeMeta persisted =
+              getAs(TableRuntimeMapper.class, m -> m.selectTableSummary(tableIdentifier.getId()));
+          if (persisted == null) {
+            throw new PersistenceException("Missing table runtime for " + tableIdentifier);
+          }
+          TableSummary summary = persisted.getTableSummary();
+          if (summary.updateFileStatistics(count, size)) {
+            persisted.setTableSummary(summary);
+            doAsExisted(
+                TableRuntimeMapper.class,
+                m -> m.updateTableSummary(persisted),
+                () -> new PersistenceException("Missing table runtime for " + tableIdentifier));
+          }
+          meta.setTableSummary(summary);
+        });
+  }
+
   protected void restoreStates(
       List<StateKey<?>> requiredStates, List<TableRuntimeState> restoredStates) {
     Map<String, TableRuntimeState> stateMap =

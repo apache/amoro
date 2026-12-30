@@ -33,6 +33,7 @@ import org.apache.amoro.server.persistence.mapper.OptimizerMapper;
 import org.apache.amoro.server.persistence.mapper.TableMetaMapper;
 import org.apache.amoro.server.persistence.mapper.TableRuntimeMapper;
 import org.apache.amoro.server.resource.OptimizerInstance;
+import org.apache.amoro.server.table.TableSummaryProviders;
 import org.apache.amoro.shade.guava32.com.google.common.annotations.VisibleForTesting;
 import org.apache.amoro.shade.guava32.com.google.common.collect.ImmutableList;
 import org.apache.amoro.shade.guava32.com.google.common.collect.Maps;
@@ -169,7 +170,7 @@ public class OverviewManager extends PersistentBase {
             .collect(Collectors.toMap(ServerTableIdentifier::getId, Function.identity()));
 
     AtomicLong totalDataSize = new AtomicLong();
-    AtomicInteger totalFileCounts = new AtomicInteger();
+    int tableCount = 0;
     Map<String, OverviewTopTableItem> topTableItemMap = Maps.newHashMap();
     Map<String, Long> optimizingStatusMap = Maps.newHashMap();
     for (TableRuntimeMeta meta : metas) {
@@ -177,12 +178,12 @@ public class OverviewManager extends PersistentBase {
       if (identifier == null) {
         continue;
       }
+      tableCount++;
       Optional<OverviewTopTableItem> optItem = toTopTableItem(identifier, meta);
       optItem.ifPresent(
           tableItem -> {
             topTableItemMap.put(tableItem.getTableName(), tableItem);
             totalDataSize.addAndGet(tableItem.getTableSize());
-            totalFileCounts.addAndGet(tableItem.getFileCount());
           });
       if (!AmoroServiceConstants.SELF_OPTIMIZING_FORMATS.contains(identifier.getFormat())) {
         continue;
@@ -196,7 +197,7 @@ public class OverviewManager extends PersistentBase {
     }
 
     this.totalCatalog.set(totalCatalogs);
-    this.totalTableCount.set(topTableItemMap.size());
+    this.totalTableCount.set(tableCount);
     this.totalDataSize.set(totalDataSize.get());
     this.allTopTableItem = ImmutableList.copyOf(topTableItemMap.values());
     addAndCheck(new OverviewDataSizeItem(ts, this.totalDataSize.get()));
@@ -212,6 +213,11 @@ public class OverviewManager extends PersistentBase {
     OverviewTopTableItem tableItem = new OverviewTopTableItem(fullTableName(identifier));
     if (meta.getTableSummary() != null) {
       TableSummary tableSummary = meta.getTableSummary();
+      // Older runtimes have an all-zero placeholder until their first successful refresh.
+      if (TableSummaryProviders.supports(identifier.getFormat())
+          && !tableSummary.hasFileStatistics()) {
+        return Optional.empty();
+      }
       tableItem.setTableSize(tableSummary.getTotalFileSize());
       tableItem.setFileCount(tableSummary.getTotalFileCount());
       tableItem.setHealthScore(tableSummary.getHealthScore());

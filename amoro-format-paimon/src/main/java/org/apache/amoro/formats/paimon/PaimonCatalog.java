@@ -114,6 +114,11 @@ public class PaimonCatalog implements FormatCatalog {
     }
   }
 
+  @Override
+  public PaimonTable loadFreshTable(String database, String table) {
+    return reloadTable(Identifier.create(database, table));
+  }
+
   private Table getTable(Identifier id) throws Catalog.TableNotExistException {
     Lock read = tableLocks.get(cacheKey(id)).readLock();
     read.lock();

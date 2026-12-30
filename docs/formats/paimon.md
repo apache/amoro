@@ -48,6 +48,37 @@ package and put it in the 'lib' directory of the Amoro installation package.
 {{< /hint >}}
 
 
+## Table summary
+
+AMS collects statistics by default for every Paimon file store table with an AMS runtime.
+No table property is required. The built-in [Paimon process plugin](#snapshot-expiration)
+registers runtimes when its snapshot expiration action is configured. Registering a catalog
+alone does not create a runtime. Statistics collection is read-only and works even when
+`amoro.expire-snapshots.enabled=false` or `write-only=false`.
+
+To stop collection for an individual table, set the following property in Flink SQL.
+
+```sql
+ALTER TABLE my_table SET ('table-summary.enabled' = 'false');
+```
+
+Removing the property or setting it to `true` resumes collection. AMS checks the property
+on each scheduled refresh (`refresh-tables.interval`). On the first collection
+and whenever the current snapshot changes, AMS reads the base and delta data manifests to
+calculate live data file counts and bytes. This excludes changelog and metadata files.
+For large tables with frequent commits, this can increase metadata I/O after an upgrade.
+If the snapshot is unchanged, AMS reuses the file statistics without scanning manifests.
+It still refreshes the retained snapshot count and checks the stored summary used by Overview.
+This lets AMS reflect snapshot expiration and repair stale file counts and sizes on the next
+successful refresh. For primary-key tables, the physical record count can differ from the
+number of rows returned by a query.
+
+Overview counts a managed table immediately and includes it in rankings after a successful
+collection. The size and rankings update on the next Overview cache refresh. If collection
+fails or you disable it, Overview keeps the last collected values. The running AMS instance
+also keeps its last [summary metrics](../metrics/#table-summary-metrics) until the runtime is
+removed or restarted. An empty table reports zero after collection.
+
 ## Snapshot expiration
 
 AMS can periodically expire snapshots for ordinary Paimon primary-key and append-only tables

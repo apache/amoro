@@ -74,6 +74,11 @@ public interface AmoroCatalog {
    */
   AmoroTable<?> loadTable(String database, String table);
 
+  /** Load current table metadata. Catalogs that cache tables can override this to refresh first. */
+  default AmoroTable<?> loadFreshTable(String database, String table) {
+    return loadTable(database, table);
+  }
+
   /**
    * drop table from catalog.
    *

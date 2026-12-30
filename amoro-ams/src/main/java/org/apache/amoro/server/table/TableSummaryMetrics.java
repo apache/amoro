@@ -27,6 +27,7 @@ import org.apache.amoro.metrics.MetricRegistry;
 import org.apache.amoro.optimizing.plan.AbstractOptimizingEvaluator;
 import org.apache.amoro.shade.guava32.com.google.common.collect.Lists;
 import org.apache.amoro.table.MixedTable;
+import org.apache.amoro.table.TableSnapshotSummary;
 import org.apache.amoro.table.UnkeyedTable;
 
 /** Table Summary metrics. */
@@ -131,13 +132,59 @@ public class TableSummaryMetrics extends AbstractTableMetrics {
       new AbstractOptimizingEvaluator.PendingInput();
 
   private long snapshots = 0L;
+  private volatile TableSnapshotSummary snapshotSummary;
+  private MetricRegistry pendingRegistry;
 
   public TableSummaryMetrics(ServerTableIdentifier identifier) {
     super(identifier);
   }
 
   @Override
+  public synchronized void register(MetricRegistry registry) {
+    if (TableSummaryProviders.supports(identifier.getFormat()) && snapshotSummary == null) {
+      // Do not publish zeroes before the first successful collection.
+      pendingRegistry = registry;
+    } else {
+      super.register(registry);
+    }
+  }
+
+  @Override
+  public synchronized void unregister() {
+    pendingRegistry = null;
+    super.unregister();
+  }
+
+  TableSnapshotSummary getSnapshotSummary() {
+    return snapshotSummary;
+  }
+
+  synchronized void refreshSnapshotSummary(TableSnapshotSummary current) {
+    snapshotSummary = current;
+    if (pendingRegistry != null) {
+      super.register(pendingRegistry);
+      pendingRegistry = null;
+    }
+  }
+
+  @Override
   public void registerMetrics(MetricRegistry registry) {
+    if (snapshotSummary != null) {
+      Gauge<Long> files = () -> (long) snapshotSummary.getFileCount();
+      Gauge<Long> bytes = () -> snapshotSummary.getFileSize();
+      Gauge<Long> records = () -> snapshotSummary.getRecordCount();
+      registerMetric(registry, TABLE_SUMMARY_TOTAL_FILES, files);
+      registerMetric(registry, TABLE_SUMMARY_DATA_FILES, files);
+      registerMetric(registry, TABLE_SUMMARY_TOTAL_FILES_SIZE, bytes);
+      registerMetric(registry, TABLE_SUMMARY_DATA_FILES_SIZE, bytes);
+      registerMetric(registry, TABLE_SUMMARY_TOTAL_RECORDS, records);
+      registerMetric(registry, TABLE_SUMMARY_DATA_FILES_RECORDS, records);
+      registerMetric(
+          registry,
+          TABLE_SUMMARY_SNAPSHOTS,
+          (Gauge<Long>) () -> snapshotSummary.getSnapshotCount());
+      return;
+    }
     if (globalRegistry == null) {
       // register files number metrics
       registerMetric(
