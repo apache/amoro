@@ -1372,6 +1372,34 @@ contain several optimizers with the same container implementation to facilitate 
     Only dashboard-managed optimizers can be released here. <strong>Release</strong> is disabled for an <code>external</code> container. Releasing a local optimizer forcibly stops its process and can interrupt in-progress tasks.
 </div>
 <p>The screenshots show the English dashboard in <code>1.0.0-SNAPSHOT</code> at commit <code>7e9a5ca</code>.</p>
+<h4 id="releasing-optimizers-on-yarn">Releasing optimizers on YARN</h4>
+<p>For Spark on YARN and Flink in <code>yarn-application</code> or <code>yarn-per-job</code> mode, AMS
+checks the application in ResourceManager before release and waits for
+<code>FINISHED</code>, <code>FAILED</code>, or <code>KILLED</code> before reporting success. A shared Flink
+session stays running when AMS cancels an optimizer job.</p>
+<p>The AMS host needs the Hadoop configuration and permissions to check and stop
+the application. AMS runs <code>$HADOOP_YARN_HOME/bin/yarn</code> when <code>HADOOP_YARN_HOME</code>
+is set. Otherwise it uses <code>$HADOOP_HOME/bin/yarn</code> or, if neither is set,
+<code>yarn</code> from <code>PATH</code>.</p>
+<p>For Spark, the registered <code>job-id</code> takes precedence. Without it, AMS checks the
+saved YARN application ID and the application name used at submission against
+ResourceManager. Older records without a saved name require the default name
+<code>amoro-spark-optimizer-&lt;resource-id&gt;</code>. AMS cannot safely infer a custom name
+from the current container configuration.</p>
+<p>In Spark client mode, AMS attempts to stop the original driver when it can
+verify the local process. For an older client without a recorded driver identity,
+or one started on a different AMS host, AMS logs a warning after confirming the
+YARN application is terminal. Check the driver separately on its original host.</p>
+<p>A Spark YARN submission that never registered or whose registration expired can
+be released using the authenticated
+<code>DELETE /api/ams/v1/optimize/optimizers/&lt;resource-id&gt;</code> endpoint.
+Pass the AMS resource ID. The submission log includes both the AMS resource ID
+and the YARN application ID. If the optimizer registers before AMS can delete
+the resource, refresh and retry.</p>
+<p>The YARN command timeout is 60 seconds for Spark. Flink uses
+<code>flink-client-timeout-second</code> (default 30 seconds). Spark client shutdown
+has a separate <code>shutdown-timeout-ms</code> allowance plus 15 seconds. If the request
+times out, check the driver and ResourceManager before retrying.</p>
 <h3 id="deploy-external-optimizer">Deploy external optimizer</h3>
 <p>You can submit optimizer in your own Flink task development platform or local Flink environment with the following configuration. The main parameters include:</p>
 <div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;tab-size:4;-webkit-text-size-adjust:none"><code class="language-shell" data-lang="shell"><span style="display:flex"><span>./bin/flink run-application -t yarn-application <span style="color:#ae81ff">\
