@@ -26,11 +26,13 @@ import org.apache.amoro.resource.ResourceGroup;
 import org.apache.amoro.resource.ResourceType;
 import org.apache.amoro.server.dashboard.response.OkResponse;
 import org.apache.amoro.server.manager.AbstractOptimizerContainer;
+import org.apache.amoro.server.manager.SparkOptimizerContainer;
 import org.apache.amoro.server.resource.Containers;
 import org.apache.amoro.server.resource.OptimizerInstance;
 import org.apache.amoro.server.resource.OptimizerManager;
 import org.apache.amoro.shade.guava32.com.google.common.base.Preconditions;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -58,20 +60,31 @@ public class OptimizerController {
         optimizerManager.listOptimizers().stream()
             .filter(e -> resourceId.equals(e.getResourceId()))
             .collect(Collectors.toList());
-    Preconditions.checkState(
-        !optimizerInstances.isEmpty(),
-        String.format(
-            "The resource ID %s has not been indexed" + " to any optimizer.", resourceId));
     Resource resource = optimizerManager.getResource(resourceId);
-    resource.getProperties().putAll(optimizerInstances.get(0).getProperties());
+    Preconditions.checkState(
+        resource != null && resourceId.equals(resource.getResourceId()),
+        "Unknown optimizer resource %s",
+        resourceId);
     ResourceContainer rc = Containers.get(resource.getContainerName());
     Preconditions.checkState(
         rc instanceof AbstractOptimizerContainer,
         "Cannot release optimizer on non-optimizer resource container %s.",
         resource.getContainerName());
-    ((AbstractOptimizerContainer) rc).releaseResource(resource);
-
-    optimizerManager.deleteOptimizerAndResource(resource.getGroupName(), resourceId);
+    AbstractOptimizerContainer container = (AbstractOptimizerContainer) rc;
+    if (optimizerInstances.isEmpty()) {
+      // Spark can verify and stop a submission even before its optimizer registers.
+      Preconditions.checkState(
+          resource.getType() == ResourceType.OPTIMIZER
+              && container instanceof SparkOptimizerContainer
+              && container.isYarn(),
+          "No registered optimizer for resource %s",
+          resourceId);
+      container.releaseOptimizer(resource, Collections.emptyMap());
+      optimizerManager.deleteUnregisteredOptimizerResource(resourceId);
+    } else {
+      container.releaseOptimizer(resource, optimizerInstances.get(0).getProperties());
+      optimizerManager.deleteOptimizerAndResource(resource.getGroupName(), resourceId);
+    }
     ctx.json(OkResponse.of("Success to release optimizer"));
   }
 
