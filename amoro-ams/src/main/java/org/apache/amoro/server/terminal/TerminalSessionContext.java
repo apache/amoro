@@ -241,6 +241,7 @@ public class TerminalSessionContext {
     ExecutionStatus execute(TerminalSession session) throws IOException {
       LineNumberReader reader = new LineNumberReader(new StringReader(script));
       StringBuilder statementBuilder = null;
+      int codeEnd = 0;
       String line;
       int no = -1;
 
@@ -256,31 +257,93 @@ public class TerminalSessionContext {
         if (line.length() < 1 || line.startsWith("--") || line.startsWith("#")) {
           // ignore blank lines and comments.
           continue;
-        } else if (line.endsWith(";")) {
-          // TODO: sql split need do more to handle multi sql statement in one line.
-          statementBuilder.append(line);
-          no = lineNumber(reader, no);
+        }
 
-          // drop the semicolon(;) character
-          String statement = statementBuilder.substring(0, statementBuilder.length() - 1);
-          boolean success = executeStatement(session, statement, no);
-          if (!success) {
-            if (stopOnError) {
-              executionResult.appendLog(
-                  "execution stopped for error happened and stop-when-error config.");
-              return ExecutionStatus.Failed;
-            }
+        statementBuilder.append(line);
+        no = lineNumber(reader, no);
+        boolean hasDashes = line.contains("--");
+        // a comment after the code does not belong to the statement, nor does a semicolon in it.
+        codeEnd = hasDashes ? codeEnd(statementBuilder) : statementBuilder.length();
+        if (statementBuilder.charAt(codeEnd - 1) == ';') {
+          // TODO: sql split need do more to handle multi sql statement in one line.
+          // drop the semicolon(;) character, a script which ends with a comment has a lone one.
+          String statement = statementBuilder.substring(0, codeEnd - 1);
+          if (codeEnd > 1 && !executeStatement(session, statement, no) && stopOnError) {
+            return stoppedForError();
           }
 
           statementBuilder = null;
+          codeEnd = 0;
           no = -1;
         } else {
-          statementBuilder.append(line);
-          statementBuilder.append(" ");
-          no = lineNumber(reader, no);
+          // keep the line break after a comment, otherwise the next line becomes a part of it.
+          statementBuilder.append(hasDashes ? "\n" : " ");
         }
       }
+
+      // the last statement is followed by a comment, and its semicolon is missing or commented out.
+      if (codeEnd > 0
+          && !executeStatement(session, statementBuilder.substring(0, codeEnd), no)
+          && stopOnError) {
+        return stoppedForError();
+      }
       return ExecutionStatus.Finished;
+    }
+
+    ExecutionStatus stoppedForError() {
+      executionResult.appendLog("execution stopped for error happened and stop-when-error config.");
+      return ExecutionStatus.Failed;
+    }
+
+    /**
+     * Find the end of the code, that is without the "--" comment at the end of the last line.
+     * Quoted text and bracketed comments are skipped.
+     */
+    int codeEnd(StringBuilder sql) {
+      char quote = 0;
+      int bracketedDepth = 0;
+      for (int i = 0; i < sql.length() - 1; i++) {
+        char c = sql.charAt(i);
+        char next = sql.charAt(i + 1);
+        if (quote != 0) {
+          if (c == '\\' && quote != '`') {
+            i++;
+          } else if (c == quote) {
+            quote = 0;
+          }
+        } else if (c == '/' && next == '*') {
+          bracketedDepth++;
+          i++;
+        } else if (bracketedDepth > 0) {
+          if (c == '*' && next == '/') {
+            bracketedDepth--;
+            i++;
+          }
+        } else if (c == '\'' || c == '"' || c == '`') {
+          quote = c;
+        } else if (c == '-' && next == '-') {
+          int dashesEnd = i + 2;
+          while (dashesEnd < sql.length() && sql.charAt(dashesEnd) == '-') {
+            dashesEnd++;
+          }
+          if (!isComment(sql, i, dashesEnd)) {
+            i = dashesEnd - 1;
+          } else if (sql.indexOf("\n", i) >= 0) {
+            i = sql.indexOf("\n", i);
+          } else {
+            return sql.substring(0, i).trim().length();
+          }
+        }
+      }
+      return sql.length();
+    }
+
+    /** Dashes inside a word are not taken for a comment, they can be a part of a file path. */
+    private boolean isComment(StringBuilder sql, int dashes, int dashesEnd) {
+      return sql.charAt(dashes - 1) == ';'
+          || Character.isWhitespace(sql.charAt(dashes - 1))
+          || dashesEnd == sql.length()
+          || Character.isWhitespace(sql.charAt(dashesEnd));
     }
 
     int lineNumber(LineNumberReader reader, int no) {
