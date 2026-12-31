@@ -27,7 +27,7 @@ import { usePageScroll } from '@/hooks/usePageScroll'
 const { t } = useI18n()
 const router = useRouter()
 const route = useRoute()
-const { pageScrollRef } = usePageScroll()
+const pageScroll = usePageScroll()
 const loading = ref<boolean>(false)
 const systemSettingArray = reactive<IKeyAndValue[]>([])
 const containerSetting = reactive<IContainerSetting[]>([])
@@ -119,7 +119,7 @@ function getSettingInfo() {
 </script>
 
 <template>
-  <div class="page-scroll" ref="pageScrollRef">
+  <div :ref="pageScroll.pageScrollRef" class="page-scroll">
     <div class="setting-wrap">
       <a-tabs v-model:activeKey="activeKeyTab" @change="onChangeTab">
         <a-tab-pane :key="tabMap.system.key" :tab="tabMap.system.title">

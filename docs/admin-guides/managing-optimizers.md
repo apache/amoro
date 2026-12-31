@@ -62,8 +62,7 @@ The supported parameters include:
 | maxReconnects  | 5                 | Retry times when reconnecting                              |
 | connectTimeout | 0 (Forever)       | Timeout in milliseconds when connecting the server         |
 | socketTimeout  | 0 (Forever)       | Timeout in milliseconds when communicating with the server |
-| maxMessageSize | 104856600 (100MB) | Max message size when communicating with the server        |
-| maxMessageSize | 104856600 (100MB) | Max message size when communicating with the server        |
+| maxMessageSize | 104857600 (100MB) | Max message size when communicating with the server        |
 | minIdle        | 0                 | Minimal idle clients in the pool                           |
 | maxIdle        | 5                 | Maximal idle clients in the pool                           |
 
@@ -78,9 +77,9 @@ Kubernetes container support the following properties:
 
 | Property Name             | Required | Default Value | Description                                                                                                   |
 |---------------------------|----------|---------------|---------------------------------------------------------------------------------------------------------------|
-| kube-config-path          | true     | N/A           | Kubernetes config location                                                                                    |
+| kube-config-path          | false    | N/A           | Kubernetes config location. If not set, the default configuration of the Kubernetes client is used            |
 | image                     | true     | N/A           | Optimizer Image name                                                                                          |
-| pullPolicy                | false    | IfNotPresent  | Specify the imagePullPolicy in the container spec                                                             |
+| pullPolicy                | true     | N/A           | Specify the imagePullPolicy in the container spec, such as `IfNotPresent`                                     |
 | namespace                 | false    | "default"     | The namespace of optimizer to deploy                                                                          |
 | ams-optimizing-uri        | false    | N/A           | URI of AMS thrift self-optimizing endpoint. This could be used if the ams.server-expose-host is not available |
 | cpu.factor                | false    | "1.0"         | CPU factor when request kubernetes resource. Default 1 Cpu pre thread                                         |
@@ -107,7 +106,7 @@ Flink container support the following properties:
 | Property Name             | Required | Default Value    | Description                                                                                                                                                                                                                                                                           |
 |---------------------------|----------|------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | flink-home                | true     | N/A              | Flink installation location                                                                                                                                                                                                                                                           |
-| target                    | true     | yarn-per-job     | flink job deployed target, available values `yarn-per-job`, `yarn-application`, `kubernetes-application`, `session`                                                                                                                                                                   |
+| target                    | false    | yarn-per-job     | flink job deployed target, available values `yarn-per-job`, `yarn-application`, `kubernetes-application`, `session`                                                                                                                                                                   |
 | job-uri                   | false    | N/A              | The jar uri of flink optimizer job. This is required if target is application mode.                                                                                                                                                                                                   |
 | ams-optimizing-uri        | false    | N/A              | uri of AMS thrift self-optimizing endpoint. This could be used if the ams.server-expose-host is not available                                                                                                                                                                         |
 | export.\<key\>            | false    | N/A              | environment variables will be exported during job submit                                                                                                                                                                                                                              |
@@ -187,8 +186,8 @@ Spark container support the following properties:
 | Property Name           | Required | Default Value | Description                                                                                                                                                                                                                                                                          |
 |-------------------------|----------|---------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | spark-home              | true     | N/A           | Spark installation location                                                                                                                                                                                                                                                          |
-| master                  | true     | yarn          | The cluster manager to connect to, available values `yarn`, `k8s://HOST:PORT`                                                                                                                                                                                                        |
-| deploy-mode             | true     | client        | Spark job deploy mode, available values `client`, `cluster`                                                                                                                                                                                                                          |
+| master                  | false    | yarn          | The cluster manager to connect to, available values `yarn`, `k8s://HOST:PORT`                                                                                                                                                                                                        |
+| deploy-mode             | false    | client        | Spark job deploy mode, available values `client`, `cluster`                                                                                                                                                                                                                          |
 | job-uri                 | false    | N/A           | The jar uri of spark optimizer job. This is required if deploy mode is cluster mode.                                                                                                                                                                                                 |
 | ams-optimizing-uri      | false    | N/A           | uri of AMS thrift self-optimizing endpoint. This could be used if the ams.server-expose-host is not available                                                                                                                                                                        |
 | export.\<key\>          | false    | N/A           | Environment variables will be exported during job submit                                                                                                                                                                                                                             |
@@ -197,7 +196,7 @@ Spark container support the following properties:
 | export.JVM_ARGS         | false    | N/A           | You can configure spark to run additional configuration parameters, here is an example of configuring krb5.conf, specify the address of krb5.conf to be used by Spark when committing via `-Djava.security.krb5.conf=/opt/krb5.conf`                                                 |
 | export.HADOOP_USER_NAME | false    | N/A           | A non-blank value is exported as `HADOOP_USER_NAME` and passed as `--proxy-user`. If omitted, `--proxy-user` defaults to `hadoop`. Set it to `""` to omit `--proxy-user` and unset `HADOOP_USER_NAME` for submission. |
 | export.SPARK_CONF_DIR   | false    | N/A           | The directory where spark_conf.yaml is located                                                                                                                                                                                                                                       |
-| spark-conf.\<key\>      | false    | N/A           | [Spark Configuration Options](https://spark.apache.org/docs/latest/configuration.html) will be passed to cli by `-conf key=value`,                                                                                                                                                   |
+| spark-conf.\<key\>      | false    | N/A           | [Spark Configuration Options](https://spark.apache.org/docs/latest/configuration.html) will be passed to cli by `--conf key=value`,                                                                                                                                                  |
 
 {{< hint info >}}
 To better utilize the resources of Spark Optimizer, the DRA(Dynamic Resource Allocation) feature is switched on, and the optimizer parallelism equals `spark.dynamicAllocation.maxExecutors. 
@@ -323,7 +322,7 @@ The optimizer group supports the following properties:
 | dynamic-allocation.executor-idle-timeout | All  | No       | 5min                                                                                  | Idle duration before an optimizer becomes a scale-down candidate (minimum 30s). Must be at least twice `dynamic-allocation.sustained-backlog-timeout`, since idle time is observed once per scale evaluation round. At most one optimizer is scaled down per round, and only while the group has no scale-up demand.                                                                                              |
 | dynamic-allocation.scale-down-cooldown | All    | No       | 1min                                                                                  | Minimum interval between scale-down removals.                                                                                                                                                                                                                                                                                                                                                                    |
 | dynamic-allocation.drain-timeout | All          | No       | 15min                                                                                 | Force-removal safety net for a draining optimizer. A scaled-down optimizer is drained gracefully: it stops receiving new tasks and is removed once its in-flight tasks finish. If draining takes longer than this timeout, the optimizer is removed anyway and its remaining tasks are re-executed on other optimizers.                                                                                           |
-| memory                         | Local          | Yes      | N/A                                                                                   | The max memory of JVM for local optimizer, in MBs.                                                                                                                                                                                                                                                                                                                                                               |
+| memory                         | Local          | Yes      | N/A                                                                                   | The JVM heap size per optimizer thread for local optimizer, in MBs. The optimizer is started with `-Xmx` set to this value multiplied by its parallelism.                                                                                                                                                                                                                                                        |
 | flink-conf.\<key\>             | Flink          | No       | N/A                                                                                   | Any flink config options could be overwritten, priority is optimizing-group > optimizing-container > flink-conf.yaml.                                                                                                                                                                                                                                                                                            |
 | spark-conf.\<key\>             | Spark          | No       | N/A                                                                                   | Any spark config options could be overwritten, priority is optimizing-group > optimizing-container > spark-defaults.conf.                                                                                                                                                                                                                                                                                        |
 
@@ -404,6 +403,41 @@ Only dashboard-managed optimizers can be released here. **Release** is disabled 
 {{< /hint >}}
 
 The screenshots show the English dashboard in `1.0.0-SNAPSHOT` at commit `7e9a5ca`.
+
+#### Releasing optimizers on YARN
+
+For Spark on YARN and Flink in `yarn-application` or `yarn-per-job` mode, AMS
+checks the application in ResourceManager before release and waits for
+`FINISHED`, `FAILED`, or `KILLED` before reporting success. A shared Flink
+session stays running when AMS cancels an optimizer job.
+
+The AMS host needs the Hadoop configuration and permissions to check and stop
+the application. AMS runs `$HADOOP_YARN_HOME/bin/yarn` when `HADOOP_YARN_HOME`
+is set. Otherwise it uses `$HADOOP_HOME/bin/yarn` or, if neither is set,
+`yarn` from `PATH`.
+
+For Spark, the registered `job-id` takes precedence. Without it, AMS checks the
+saved YARN application ID and the application name used at submission against
+ResourceManager. Older records without a saved name require the default name
+`amoro-spark-optimizer-<resource-id>`. AMS cannot safely infer a custom name
+from the current container configuration.
+
+In Spark client mode, AMS attempts to stop the original driver when it can
+verify the local process. For an older client without a recorded driver identity,
+or one started on a different AMS host, AMS logs a warning after confirming the
+YARN application is terminal. Check the driver separately on its original host.
+
+A Spark YARN submission that never registered or whose registration expired can
+be released using the authenticated
+`DELETE /api/ams/v1/optimize/optimizers/<resource-id>` endpoint.
+Pass the AMS resource ID. The submission log includes both the AMS resource ID
+and the YARN application ID. If the optimizer registers before AMS can delete
+the resource, refresh and retry.
+
+The YARN command timeout is 60 seconds for Spark. Flink uses
+`flink-client-timeout-second` (default 30 seconds). Spark client shutdown
+has a separate `shutdown-timeout-ms` allowance plus 15 seconds. If the request
+times out, check the driver and ResourceManager before retrying.
 
 ### Deploy external optimizer
 
