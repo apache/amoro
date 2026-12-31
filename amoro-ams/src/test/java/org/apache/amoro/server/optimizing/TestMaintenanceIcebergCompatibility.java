@@ -46,9 +46,8 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * Reads Parquet through the shared mixed-format readers on the Iceberg version selected by AMS. The
- * shared modules are compiled against the connector Iceberg version, so this catches reader API
- * calls that no longer link against the maintenance Iceberg version.
+ * Reads Parquet through the shared mixed-format readers on the Iceberg version used by AMS, to
+ * catch reader regressions when Iceberg is upgraded.
  */
 public class TestMaintenanceIcebergCompatibility {
 
