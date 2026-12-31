@@ -1143,8 +1143,10 @@ public class IcebergTableMaintainer implements TableMaintainer {
     Object upperBound = Conversions.fromByteBuffer(type, upperBounds.get(field.fieldId()));
     if (upperBound instanceof Long) {
       if (type.typeId() == Type.TypeID.TIMESTAMP) {
-        // nanosecond -> millisecond
-        literal = Literal.of((Long) upperBound / 1000);
+        // Round microseconds up to milliseconds so a file newer than the cutoff is retained.
+        long micros = (Long) upperBound;
+        literal =
+            Literal.of(Math.floorDiv(micros, 1000) + (Math.floorMod(micros, 1000) == 0 ? 0 : 1));
       } else {
         if (numberDateFormatter.equals(EXPIRE_TIMESTAMP_MS)) {
           literal = Literal.of((Long) upperBound);
