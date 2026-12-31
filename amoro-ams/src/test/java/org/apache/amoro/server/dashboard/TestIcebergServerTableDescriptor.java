@@ -401,6 +401,20 @@ public class TestIcebergServerTableDescriptor extends TestServerTableDescriptor 
     Assert.assertEquals(2, (int) res.getRight());
     Assert.assertEquals(2, res.getLeft().size());
 
+    // An offset beyond the last match still reports the filtered total.
+    res =
+        descriptor.getOptimizingProcessesInfo(
+            table, null, "OPTIMIZING", ProcessStatus.SUCCESS, 1, 2);
+    Assert.assertTrue(res.getLeft().isEmpty());
+    Assert.assertEquals(2, (int) res.getRight());
+
+    // The same category filtered to a status with no matches reports zero.
+    res =
+        descriptor.getOptimizingProcessesInfo(
+            table, null, "OPTIMIZING", ProcessStatus.FAILED, 1, 0);
+    Assert.assertTrue(res.getLeft().isEmpty());
+    Assert.assertEquals(0, (int) res.getRight());
+
     // Test CLEANUP category: should return EXPIRE_SNAPSHOTS and CLEAN_ORPHAN
     res = descriptor.getOptimizingProcessesInfo(table, null, "CLEANUP", null, 10, 0);
     Assert.assertEquals(2, (int) res.getRight());
