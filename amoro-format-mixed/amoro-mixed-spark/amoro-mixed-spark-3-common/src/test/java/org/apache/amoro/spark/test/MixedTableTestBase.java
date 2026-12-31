@@ -32,7 +32,9 @@ import org.apache.spark.sql.Row;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -50,6 +52,12 @@ public class MixedTableTestBase extends SparkTestBase {
 
   private MixedFormatCatalog mixedCatalog = null;
   private String currentSparkCatalog = null;
+
+  protected Map<String, String> mixedFormatOnlySparkSessionConfig() {
+    Map<String, String> configs = new HashMap<>(super.sparkSessionConfig());
+    configs.put("spark.sql.extensions", "org.apache.amoro.spark.MixedFormatSparkExtensions");
+    return configs;
+  }
 
   protected MixedFormatCatalog catalog() {
     boolean reInitMixedCatalog =

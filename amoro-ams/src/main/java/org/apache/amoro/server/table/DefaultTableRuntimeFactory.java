@@ -25,6 +25,7 @@ import org.apache.amoro.TableFormat;
 import org.apache.amoro.TableRuntime;
 import org.apache.amoro.process.ActionCoordinator;
 import org.apache.amoro.process.ProcessFactory;
+import org.apache.amoro.server.AmoroServiceConstants;
 import org.apache.amoro.shade.guava32.com.google.common.collect.Lists;
 import org.apache.amoro.table.StateKey;
 import org.apache.amoro.table.TableRuntimeFactory;
@@ -38,6 +39,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * Default {@link TableRuntimeFactory} implementation used by AMS.
@@ -59,6 +61,23 @@ public class DefaultTableRuntimeFactory implements TableRuntimeFactory {
   @Override
   public List<ActionCoordinator> supportedCoordinators() {
     return Collections.unmodifiableList(supportedCoordinators);
+  }
+
+  /** Snapshot the registered actions that delegate their process history cleanup to AMS. */
+  public Map<TableFormat, Set<Action>> historyExpirationActions() {
+    Map<TableFormat, Set<Action>> actions = new HashMap<>();
+    factoriesByFormat.forEach(
+        (format, factories) -> {
+          Set<Action> selected =
+              factories.entrySet().stream()
+                  .filter(e -> e.getValue().supportsProcessHistoryExpiration(format, e.getKey()))
+                  .map(Map.Entry::getKey)
+                  .collect(Collectors.toUnmodifiableSet());
+          if (!selected.isEmpty()) {
+            actions.put(format, selected);
+          }
+        });
+    return Map.copyOf(actions);
   }
 
   @Override
@@ -101,11 +120,8 @@ public class DefaultTableRuntimeFactory implements TableRuntimeFactory {
   public Optional<TableRuntimeCreator> accept(
       ServerTableIdentifier tableIdentifier, Map<String, String> tableProperties) {
     TableFormat format = tableIdentifier.getFormat();
-    boolean defaultSupported =
-        format.in(TableFormat.MIXED_ICEBERG, TableFormat.MIXED_HIVE, TableFormat.ICEBERG);
-    boolean hasProcessFactories = factoriesByFormat.containsKey(format);
-
-    if (!defaultSupported && !hasProcessFactories) {
+    if (!AmoroServiceConstants.SELF_OPTIMIZING_FORMATS.contains(format)
+        && !factoriesByFormat.containsKey(format)) {
       return Optional.empty();
     }
 

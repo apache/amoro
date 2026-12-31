@@ -178,3 +178,9 @@ ALTER TABLE `bucket_assignments` ADD COLUMN `node_heartbeat_ts` BIGINT NOT NULL 
 -- ADD properties to table database_metadata
 ALTER TABLE `database_metadata` ADD COLUMN `properties` MEDIUMTEXT COMMENT 'Database properties';
 
+
+-- Recompute table_count of database_metadata, which tables of other catalogs could change
+UPDATE `database_metadata` SET `table_count` = (
+    SELECT COUNT(*) FROM `table_identifier`
+    WHERE `table_identifier`.`catalog_name` = `database_metadata`.`catalog_name`
+    AND `table_identifier`.`db_name` = `database_metadata`.`db_name`);

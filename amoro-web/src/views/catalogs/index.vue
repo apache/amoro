@@ -31,7 +31,7 @@ import { canManageCatalog } from '@/utils/permission'
 const { t } = useI18n()
 const router = useRouter()
 const route = useRoute()
-const { pageScrollRef } = usePageScroll()
+const pageScroll = usePageScroll()
 const catalogs = reactive<ICatalogItem[]>([])
 const curCatalog = reactive<ICatalogItem>({
   catalogName: '',
@@ -138,7 +138,7 @@ function addCatalog() {
     addNewCatalog()
   }
 }
-  async function addNewCatalog() {
+async function addNewCatalog() {
   const item: ICatalogItem = {
     catalogName: NEW_CATALOG,
     catalogType: '',
@@ -174,7 +174,7 @@ onBeforeRouteLeave((_to, _form, next) => {
 </script>
 
 <template>
-  <div class="page-scroll" ref="pageScrollRef">
+  <div :ref="pageScroll.pageScrollRef" class="page-scroll">
     <div class="catalogs-wrap g-flex">
       <div class="catalog-list-left">
         <div class="catalog-header">
@@ -202,8 +202,6 @@ onBeforeRouteLeave((_to, _form, next) => {
   height: 100%;
   overflow-y: auto;
 }
-
-
 
  .catalogs-wrap {
    height: 100%;

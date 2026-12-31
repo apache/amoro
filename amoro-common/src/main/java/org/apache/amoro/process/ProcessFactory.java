@@ -45,6 +45,14 @@ public interface ProcessFactory extends ActivePlugin {
   /** Get supported actions for each table format. */
   Map<TableFormat, Set<Action>> supportedActions();
 
+  /**
+   * Opt a registered action into AMS expiration of terminal process history. Formats already
+   * covered by AMS self-optimizing cleanup keep their existing retention policy.
+   */
+  default boolean supportsProcessHistoryExpiration(TableFormat format, Action action) {
+    return false;
+  }
+
   /** How to trigger a process for the action. */
   default ProcessTriggerStrategy triggerStrategy(TableFormat format, Action action) {
     return ProcessTriggerStrategy.METADATA_TRIGGER;

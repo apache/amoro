@@ -18,6 +18,8 @@
 
 package org.apache.amoro.server.persistence.mapper;
 
+import org.apache.amoro.TableFormat;
+import org.apache.amoro.server.AmoroServiceConstants;
 import org.apache.amoro.server.persistence.BucketIdCount;
 import org.apache.amoro.server.persistence.TableRuntimeMeta;
 import org.apache.amoro.server.persistence.TableRuntimeState;
@@ -32,6 +34,7 @@ import org.apache.ibatis.annotations.Update;
 import org.apache.ibatis.type.JdbcType;
 
 import java.util.List;
+import java.util.Set;
 
 public interface TableRuntimeMapper {
   String TABLE_NAME = "table_runtime";
@@ -137,6 +140,17 @@ public interface TableRuntimeMapper {
       @Param("bucketIds") List<String> bucketIds,
       @Param("includeNullBucketId") boolean includeNullBucketId);
 
+  /** Restrict optimizer group membership before counting and paging the results. */
+  default List<TableRuntimeMeta> queryForGroups(
+      String groupName, String fuzzyDbName, String fuzzyTableName, List<Integer> statusCodeFilter) {
+    return queryForGroupsByFormat(
+        groupName,
+        fuzzyDbName,
+        fuzzyTableName,
+        statusCodeFilter,
+        AmoroServiceConstants.SELF_OPTIMIZING_FORMATS);
+  }
+
   @Select(
       "<script>"
           + "<bind name=\"isMySQL\" value=\"_databaseId == 'mysql'\" />"
@@ -147,7 +161,10 @@ public interface TableRuntimeMapper {
           + " r JOIN table_identifier i "
           + " ON r.table_id = i.table_id "
           + "/* Debug: ${_databaseId} */"
-          + "WHERE 1=1 "
+          + "WHERE i.format IN "
+          + "<foreach collection='formats' item='format' open='(' separator=',' close=')'>"
+          + "#{format,typeHandler=org.apache.amoro.server.persistence.converter.TableFormatConverter}"
+          + "</foreach> "
           + "<if test='groupName != null'> AND r.group_name = #{groupName} </if> "
           + "<if test='fuzzyDbName != null and isMySQL'> AND i.db_name like CONCAT('%', #{fuzzyDbName, jdbcType=VARCHAR}, '%') </if>"
           + "<if test='fuzzyDbName != null and (isPostgreSQL or isDerby)'> AND i.db_name like '%' || #{fuzzyDbName, jdbcType=VARCHAR} || '%' </if>"
@@ -161,11 +178,12 @@ public interface TableRuntimeMapper {
           + "ORDER BY status_code, status_code_update_time DESC "
           + "</script>")
   @ResultMap("tableRuntimeMeta")
-  List<TableRuntimeMeta> queryForGroups(
+  List<TableRuntimeMeta> queryForGroupsByFormat(
       @Param("groupName") String groupName,
       @Param("fuzzyDbName") String fuzzyDbName,
       @Param("fuzzyTableName") String fuzzyTableName,
-      @Param("statusCodeFilter") List<Integer> statusCodeFilter);
+      @Param("statusCodeFilter") List<Integer> statusCodeFilter,
+      @Param("formats") Set<TableFormat> formats);
 
   String STATE_TABLE_NAME = "table_runtime_state";
 

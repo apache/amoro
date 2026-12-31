@@ -29,5 +29,7 @@ public interface OptimizerManager extends ResourceManager {
 
   void deleteOptimizerAndResource(String groupName, String resourceId);
 
+  void deleteUnregisteredOptimizerResource(String resourceId);
+
   boolean canDeleteResourceGroup(String name);
 }

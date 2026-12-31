@@ -56,7 +56,7 @@ The table details page groups process history into **Optimizing**, **Cleanup**, 
 | Iceberg (V1/V2) | AMS self-optimizing | Expire Snapshots, Clean Orphan Files, Clean Dangling Delete Files, Expire Data | Auto Create Tags |
 | Mixed-Iceberg | AMS self-optimizing | Expire Snapshots, Clean Orphan Files, Clean Dangling Delete Files, Expire Data | No |
 | Mixed-Hive | AMS self-optimizing | Expire Snapshots, Clean Orphan Files, Clean Dangling Delete Files, Expire Data | No |
-| Paimon | Native compaction, display only | No | No |
+| Paimon | Native compaction, display only | [Expire Snapshots](../paimon-format/#snapshot-expiration) (disabled by default) | No |
 | Hudi | Native compaction and clustering, display only | No | No |
 | Lance | No | No | No |
 | Hive | No | No | No |

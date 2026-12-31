@@ -84,20 +84,20 @@ amoro-web
      |-- services
      |-- utils
      |-- views
-     |-- main.tx
+     |-- main.ts
      |-- App.vue
- |-- vue.config.js
+ |-- vite.config.mts
  |-- package.json
- |-- pnpm-lock
+ |-- pnpm-lock.yaml
 ```
 
-- [public](amoro-web/public): The index.html and favicon.ico of this project.
-- [src](amoro-web/src): The source files of this project.
-  - [src/components](amoro-web/src/components): All the shared components in the repo, can be used in all views.
-  - [src/views](amoro-web/src/views): All the views.
-  - [src/services](amoro-web/src/services): The services for the feature component to communicate with ams server.
-  - [src/utils](amoro-web/src/utils): The utility functions in this project.
-  - [src/App.vue](amoro-web/src/main.tsx): The entrance of this project.
-- [vite.config.mts](/amoro-web/vite.config.mts): The configuration file of vue3.
-- [package.json](amoro-web/package.json): The project build files and package management, it defines the scripts/tasks and the dependent packages for this project.
-- [pnpm-lock.yaml](amoro-web/pnpm-lock.yaml): The package management pnpm lock file.
+- [public](public): The index.html and favicon.ico of this project.
+- [src](src): The source files of this project.
+  - [src/components](src/components): All the shared components in the repo, can be used in all views.
+  - [src/views](src/views): All the views.
+  - [src/services](src/services): The services for the feature component to communicate with ams server.
+  - [src/utils](src/utils): The utility functions in this project.
+  - [src/main.ts](src/main.ts): The entrance of this project.
+- [vite.config.mts](vite.config.mts): The configuration file of vue3.
+- [package.json](package.json): The project build files and package management, it defines the scripts/tasks and the dependent packages for this project.
+- [pnpm-lock.yaml](pnpm-lock.yaml): The package management pnpm lock file.

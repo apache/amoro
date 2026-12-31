@@ -21,6 +21,7 @@ package org.apache.amoro.server.dashboard;
 import org.apache.amoro.ServerTableIdentifier;
 import org.apache.amoro.config.Configurations;
 import org.apache.amoro.server.AmoroManagementConf;
+import org.apache.amoro.server.AmoroServiceConstants;
 import org.apache.amoro.server.dashboard.model.OverviewDataSizeItem;
 import org.apache.amoro.server.dashboard.model.OverviewResourceUsageItem;
 import org.apache.amoro.server.dashboard.model.OverviewTopTableItem;
@@ -183,6 +184,9 @@ public class OverviewManager extends PersistentBase {
             totalDataSize.addAndGet(tableItem.getTableSize());
             totalFileCounts.addAndGet(tableItem.getFileCount());
           });
+      if (!AmoroServiceConstants.SELF_OPTIMIZING_FORMATS.contains(identifier.getFormat())) {
+        continue;
+      }
       OptimizingStatus optimizingStatus = OptimizingStatus.ofCode(meta.getStatusCode());
       String status = statusToMetricString(optimizingStatus);
       if (StringUtils.isNotEmpty(status)) {
