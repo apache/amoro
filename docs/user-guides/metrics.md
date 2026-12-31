@@ -119,6 +119,12 @@ resource requests; short gaps are normal while requested pods are still booting.
 
 ## table summary metrics
 
+AMS collects [Paimon table statistics](../paimon-format/#table-summary) by default for file store
+tables with an AMS runtime. The first successful collection registers the total and data file
+gauges for file count, size in bytes and physical records, plus
+`table_summary_snapshots`. The totals cover live data files. Paimon does not publish Iceberg
+delete file or health score gauges.
+
 | Metric Name                                   | Type    | Tags                     | Description                                   |
 |-----------------------------------------------|---------|--------------------------|-----------------------------------------------|
 | table_summary_total_files                     | Gauge   | catalog, database, table | Total number of files in the table            |

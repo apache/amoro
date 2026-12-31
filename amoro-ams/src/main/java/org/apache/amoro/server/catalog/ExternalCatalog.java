@@ -153,6 +153,11 @@ public class ExternalCatalog extends ServerCatalog {
     return doAs(() -> unifiedCatalog.loadTable(database, tableName));
   }
 
+  @Override
+  public AmoroTable<?> loadFreshTable(String database, String tableName) {
+    return doAs(() -> unifiedCatalog.loadFreshTable(database, tableName));
+  }
+
   private void updateDatabaseFilter(CatalogMeta metadata) {
     databaseFilterPattern = filterPattern(metadata, CatalogMetaProperties.KEY_DATABASE_FILTER);
   }

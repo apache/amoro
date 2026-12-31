@@ -63,6 +63,13 @@ public interface TableRuntimeMapper {
           + " WHERE table_id = #{tableId}")
   int updateRuntime(TableRuntimeMeta meta);
 
+  @Update(
+      "UPDATE "
+          + TABLE_NAME
+          + " SET table_summary = #{tableSummary,typeHandler=org.apache.amoro.server.persistence.converter.JsonObjectConverter}"
+          + " WHERE table_id = #{tableId}")
+  int updateTableSummary(TableRuntimeMeta meta);
+
   /**
    * Sets bucket_id only when it is still null. Avoids overwriting status/config/summary with stale
    * snapshots from a prior read.
@@ -109,6 +116,10 @@ public interface TableRuntimeMapper {
         @Result(column = "bucket_id", property = "bucketId")
       })
   TableRuntimeMeta selectRuntime(@Param("tableId") Long tableId);
+
+  @Select("SELECT table_id, table_summary FROM " + TABLE_NAME + " WHERE table_id = #{tableId}")
+  @ResultMap("tableRuntimeMeta")
+  TableRuntimeMeta selectTableSummary(@Param("tableId") Long tableId);
 
   String SELECT_COLS =
       " table_id, group_name, status_code, status_code_update_time, table_config, table_summary, bucket_id ";

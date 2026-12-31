@@ -157,17 +157,15 @@ public class PaimonTableDescriptor implements FormatTableDescriptor {
     }
     Snapshot snapshot = store.snapshotManager().latestSnapshot();
     if (snapshot != null) {
-      AmoroSnapshotsOfTable snapshotsOfTable =
-          manifestListInfo(store, snapshot, ManifestList::readDataManifests);
-      long fileSize = snapshotsOfTable.getOriginalFileSize();
+      PaimonFileStatistics files = PaimonFileStatistics.readDataFiles(table, snapshot);
+      long fileSize = files.fileSize;
       String totalSize = CommonUtil.byteToXB(fileSize);
-      int fileCount = snapshotsOfTable.getFileCount();
+      int fileCount = files.fileCount;
 
       String averageFileSize = CommonUtil.byteToXB(fileCount == 0 ? 0 : fileSize / fileCount);
 
       tableSummary =
-          new TableSummary(
-              fileCount, totalSize, averageFileSize, snapshotsOfTable.getRecords(), "paimon");
+          new TableSummary(fileCount, totalSize, averageFileSize, files.recordCount, "paimon");
 
       baseMetric.put("totalSize", totalSize);
       baseMetric.put("fileCount", fileCount);
@@ -208,7 +206,6 @@ public class PaimonTableDescriptor implements FormatTableDescriptor {
           Collections.singleton(table.tagManager().getOrThrow(ref).trimToSnapshot()).iterator();
     }
 
-    FileStore<?> store = table.store();
     List<CompletableFuture<AmoroSnapshotsOfTable>> futures = new ArrayList<>();
     Predicate<Snapshot> predicate =
         operationType == OperationType.ALL
@@ -222,7 +219,7 @@ public class PaimonTableDescriptor implements FormatTableDescriptor {
         continue;
       }
       futures.add(
-          CompletableFuture.supplyAsync(() -> getSnapshotsOfTable(store, snapshot), executor));
+          CompletableFuture.supplyAsync(() -> getSnapshotsOfTable(table, snapshot), executor));
     }
     for (CompletableFuture<AmoroSnapshotsOfTable> completableFuture : futures) {
       try {
@@ -526,7 +523,7 @@ public class PaimonTableDescriptor implements FormatTableDescriptor {
   }
 
   @NotNull
-  private AmoroSnapshotsOfTable getSnapshotsOfTable(FileStore<?> store, Snapshot snapshot) {
+  private AmoroSnapshotsOfTable getSnapshotsOfTable(FileStoreTable table, Snapshot snapshot) {
     Map<String, String> summary = new HashMap<>();
     summary.put("commitUser", snapshot.commitUser());
     summary.put("commitIdentifier", String.valueOf(snapshot.commitIdentifier()));
@@ -547,12 +544,12 @@ public class PaimonTableDescriptor implements FormatTableDescriptor {
 
     // file number
     AmoroSnapshotsOfTable deltaSnapshotsOfTable =
-        manifestListInfo(store, snapshot, ManifestList::readDeltaManifests);
+        manifestListInfo(table, snapshot, ManifestList::readDeltaManifests);
     int deltaFileCount = deltaSnapshotsOfTable.getFileCount();
     int dataFileCount =
-        manifestListInfo(store, snapshot, ManifestList::readDataManifests).getFileCount();
+        manifestListInfo(table, snapshot, ManifestList::readDataManifests).getFileCount();
     long changeLogFileCount =
-        manifestListInfo(store, snapshot, ManifestList::readChangelogManifests).getFileCount();
+        manifestListInfo(table, snapshot, ManifestList::readChangelogManifests).getFileCount();
     summary.put("delta-files", String.valueOf(deltaFileCount));
     summary.put("data-files", String.valueOf(dataFileCount));
     summary.put("changelogs", String.valueOf(changeLogFileCount));
@@ -608,7 +605,6 @@ public class PaimonTableDescriptor implements FormatTableDescriptor {
   @Override
   public List<ConsumerInfo> getTableConsumerInfos(AmoroTable<?> amoroTable) {
     FileStoreTable table = getTable(amoroTable);
-    FileStore<?> store = table.store();
     ConsumerManager consumerManager = new ConsumerManager(table.fileIO(), table.location());
     List<ConsumerInfo> consumerInfos = new ArrayList<>();
     try {
@@ -622,7 +618,7 @@ public class PaimonTableDescriptor implements FormatTableDescriptor {
                   currentSnapshotId = nextSnapshotId - 1;
                 }
                 Snapshot snapshot = table.snapshotManager().snapshot(currentSnapshotId);
-                AmoroSnapshotsOfTable amoroSnapshotsOfTable = getSnapshotsOfTable(store, snapshot);
+                AmoroSnapshotsOfTable amoroSnapshotsOfTable = getSnapshotsOfTable(table, snapshot);
                 consumerInfos.add(
                     new ConsumerInfo(consumerId, nextSnapshotId, amoroSnapshotsOfTable));
               });
@@ -633,31 +629,17 @@ public class PaimonTableDescriptor implements FormatTableDescriptor {
   }
 
   private AmoroSnapshotsOfTable manifestListInfo(
-      FileStore<?> store,
+      FileStoreTable table,
       Snapshot snapshot,
       BiFunction<ManifestList, Snapshot, List<ManifestFileMeta>> biFunction) {
-    ManifestList manifestList = store.manifestListFactory().create();
-    ManifestFile manifestFile = store.manifestFileFactory().create();
-    List<ManifestFileMeta> manifestFileMetas = biFunction.apply(manifestList, snapshot);
-    int fileCount = 0;
-    long fileSize = 0;
-    for (ManifestFileMeta manifestFileMeta : manifestFileMetas) {
-      List<ManifestEntry> manifestEntries = manifestFile.read(manifestFileMeta.fileName());
-      for (ManifestEntry entry : manifestEntries) {
-        if (entry.kind() == FileKind.ADD) {
-          fileSize += entry.file().fileSize();
-          fileCount++;
-        } else {
-          fileSize -= entry.file().fileSize();
-          fileCount--;
-        }
-      }
-    }
+    ManifestList manifestList = table.store().manifestListFactory().create();
     Long totalRecordCount = snapshot.totalRecordCount();
+    PaimonFileStatistics files =
+        PaimonFileStatistics.read(table, biFunction.apply(manifestList, snapshot));
     return new AmoroSnapshotsOfTable(
         String.valueOf(snapshot.id()),
-        fileCount,
-        fileSize,
+        files.fileCount,
+        files.fileSize,
         totalRecordCount == null ? 0L : totalRecordCount,
         snapshot.timeMillis(),
         snapshot.commitKind().toString(),

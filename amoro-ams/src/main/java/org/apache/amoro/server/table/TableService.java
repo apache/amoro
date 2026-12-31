@@ -48,4 +48,9 @@ public interface TableService extends TableRuntimeHandler {
    * @return managed table.
    */
   AmoroTable<?> loadTable(ServerTableIdentifier identifier);
+
+  /** Load current table options for callers that cannot use a cached table. */
+  default AmoroTable<?> loadFreshTable(ServerTableIdentifier identifier) {
+    return loadTable(identifier);
+  }
 }

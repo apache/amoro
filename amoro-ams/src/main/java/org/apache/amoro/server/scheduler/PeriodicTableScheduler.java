@@ -197,6 +197,10 @@ public abstract class PeriodicTableScheduler extends RuntimeHandlerChain {
     return tableService.loadTable(tableRuntime.getTableIdentifier());
   }
 
+  protected AmoroTable<?> loadFreshTable(TableRuntime tableRuntime) {
+    return tableService.loadFreshTable(tableRuntime.getTableIdentifier());
+  }
+
   public Action getAction() {
     return action;
   }

@@ -42,6 +42,11 @@ public interface TableRuntimeStore {
 
   TableRuntimeOperation begin();
 
+  /** Persist independently collected file statistics without changing optimization state. */
+  default void syncFileStatistics(int count, long size) {
+    begin().updateTableSummary(summary -> summary.updateFileStatistics(count, size)).commit();
+  }
+
   interface TableRuntimeOperation {
     <T> TableRuntimeOperation updateState(StateKey<T> key, Function<T, T> updater);
 

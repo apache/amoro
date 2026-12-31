@@ -18,9 +18,12 @@
 
 package org.apache.amoro.table;
 
+import org.apache.amoro.shade.jackson2.com.fasterxml.jackson.annotation.JsonInclude;
+
 public class TableSummary {
   private long totalFileSize = 0L;
   private int totalFileCount = 0;
+  private boolean fileStatsCollected;
   // -1 means not calculated
   private int healthScore = -1;
   private int smallFileScore = 0;
@@ -33,6 +36,7 @@ public class TableSummary {
     TableSummary summary = new TableSummary();
     summary.setTotalFileSize(this.totalFileSize);
     summary.setTotalFileCount(this.totalFileCount);
+    summary.setFileStatsCollected(this.fileStatsCollected);
     summary.setHealthScore(this.healthScore);
     summary.setSmallFileScore(this.smallFileScore);
     summary.setEqualityDeleteScore(this.equalityDeleteScore);
@@ -56,6 +60,32 @@ public class TableSummary {
 
   public void setTotalFileCount(int totalFileCount) {
     this.totalFileCount = totalFileCount;
+  }
+
+  /** Distinguish a collected empty snapshot from an uninitialized runtime. */
+  @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+  public boolean isFileStatsCollected() {
+    return fileStatsCollected;
+  }
+
+  public void setFileStatsCollected(boolean fileStatsCollected) {
+    this.fileStatsCollected = fileStatsCollected;
+  }
+
+  /** Non-empty summaries written before the collection flag was introduced are also valid. */
+  public boolean hasFileStatistics() {
+    return fileStatsCollected || totalFileCount != 0 || totalFileSize != 0;
+  }
+
+  /** Returns whether the persisted file statistics need to change. */
+  public boolean updateFileStatistics(int count, long size) {
+    if (fileStatsCollected && totalFileCount == count && totalFileSize == size) {
+      return false;
+    }
+    totalFileCount = count;
+    totalFileSize = size;
+    fileStatsCollected = true;
+    return true;
   }
 
   public int getHealthScore() {

@@ -46,11 +46,14 @@ import org.apache.amoro.table.ChangeTable;
 import org.apache.amoro.table.MixedTable;
 import org.apache.amoro.table.StateKey;
 import org.apache.amoro.table.TableRuntimeStore;
+import org.apache.amoro.table.TableSnapshotSummary;
+import org.apache.amoro.table.TableSummaryProvider;
 import org.apache.amoro.table.UnkeyedTable;
 import org.apache.iceberg.Snapshot;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -87,6 +90,7 @@ public class DefaultTableRuntime extends AbstractTableRuntime {
   private final TableOptimizingMetrics optimizingMetrics;
   private final TableOrphanFilesCleaningMetrics orphanFilesCleaningMetrics;
   private final TableSummaryMetrics tableSummaryMetrics;
+  private final TableSummaryProvider summaryProvider;
   private volatile long lastPlanTime;
   private volatile long latestRefreshInterval = AmoroServiceConstants.INVALID_TIME;
   private volatile boolean latestEvaluatedNeedOptimizing = true;
@@ -109,6 +113,7 @@ public class DefaultTableRuntime extends AbstractTableRuntime {
     this.orphanFilesCleaningMetrics =
         new TableOrphanFilesCleaningMetrics(store.getTableIdentifier());
     this.tableSummaryMetrics = new TableSummaryMetrics(store.getTableIdentifier());
+    this.summaryProvider = TableSummaryProviders.get(store.getTableIdentifier().getFormat());
     this.loader = loader;
   }
 
@@ -313,6 +318,24 @@ public class DefaultTableRuntime extends AbstractTableRuntime {
             })
         .commit();
     tableSummaryMetrics.refresh(tableSummary);
+  }
+
+  public boolean hasIndependentSummary() {
+    return summaryProvider != null;
+  }
+
+  /** Collect outside the store transaction. Only publish successfully persisted file statistics. */
+  public void refreshTableSummary(AmoroTable<?> table) throws IOException {
+    TableSnapshotSummary previous = tableSummaryMetrics.getSnapshotSummary();
+    Optional<TableSnapshotSummary> collected = summaryProvider.collect(table, previous);
+    if (collected.isEmpty()) {
+      return;
+    }
+
+    TableSnapshotSummary current = collected.get();
+    store().syncFileStatistics(current.getFileCount(), current.getFileSize());
+    // Expiring historical snapshots can change the count without a new data snapshot.
+    tableSummaryMetrics.refreshSnapshotSummary(current);
   }
 
   public DefaultTableRuntime refresh(AmoroTable<?> table) {

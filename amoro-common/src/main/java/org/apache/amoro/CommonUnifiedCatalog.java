@@ -115,6 +115,15 @@ public class CommonUnifiedCatalog implements UnifiedCatalog {
 
   @Override
   public AmoroTable<?> loadTable(String database, String table) {
+    return loadTable(database, table, false);
+  }
+
+  @Override
+  public AmoroTable<?> loadFreshTable(String database, String table) {
+    return loadTable(database, table, true);
+  }
+
+  private AmoroTable<?> loadTable(String database, String table, boolean refresh) {
     return formatCatalogAsOrder(
             TableFormat.MIXED_HIVE,
             TableFormat.MIXED_ICEBERG,
@@ -126,7 +135,9 @@ public class CommonUnifiedCatalog implements UnifiedCatalog {
         .map(
             formatCatalog -> {
               try {
-                return formatCatalog.loadTable(database, table);
+                return refresh
+                    ? formatCatalog.loadFreshTable(database, table)
+                    : formatCatalog.loadTable(database, table);
               } catch (NoSuchTableException e) {
                 return null;
               }

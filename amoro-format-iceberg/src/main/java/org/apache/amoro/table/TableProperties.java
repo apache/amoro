@@ -76,7 +76,7 @@ public class TableProperties {
 
   public static final boolean ENABLE_SELF_OPTIMIZING_DEFAULT = true;
 
-  public static final String TABLE_SUMMARY_ENABLED = "table-summary.enabled";
+  public static final String TABLE_SUMMARY_ENABLED = TableSummaryProvider.TABLE_SUMMARY_ENABLED;
 
   public static final boolean TABLE_SUMMARY_ENABLED_DEFAULT = false;
 
