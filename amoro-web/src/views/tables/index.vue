@@ -246,7 +246,7 @@ export default defineComponent({
 </script>
 
 <template>
-  <div class="page-scroll" ref="pageScrollRef">
+  <div ref="pageScrollRef" class="page-scroll">
     <div class="tables-wrap">
       <div v-if="!isSecondaryNav" class="tables-content">
         <div

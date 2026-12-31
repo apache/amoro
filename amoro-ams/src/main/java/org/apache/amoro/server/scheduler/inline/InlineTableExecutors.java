@@ -18,11 +18,15 @@
 
 package org.apache.amoro.server.scheduler.inline;
 
+import org.apache.amoro.Action;
+import org.apache.amoro.TableFormat;
 import org.apache.amoro.config.Configurations;
 import org.apache.amoro.server.AmoroManagementConf;
 import org.apache.amoro.server.table.TableService;
 
 import java.time.Duration;
+import java.util.Map;
+import java.util.Set;
 
 public class InlineTableExecutors {
 
@@ -37,6 +41,13 @@ public class InlineTableExecutors {
   }
 
   public void setup(TableService tableService, Configurations conf) {
+    setup(tableService, conf, Map.of());
+  }
+
+  public void setup(
+      TableService tableService,
+      Configurations conf,
+      Map<TableFormat, Set<Action>> historyExpirationActions) {
     this.optimizingCommitExecutor =
         new OptimizingCommitExecutor(
             tableService, conf.getInteger(AmoroManagementConf.OPTIMIZING_COMMIT_THREAD_COUNT));
@@ -56,7 +67,11 @@ public class InlineTableExecutors {
             : Duration.ofDays(conf.getInteger(AmoroManagementConf.PROCESS_HISTORY_DATA_KEEP_DAYS));
     this.processDataExpiringExecutor =
         new ProcessDataExpiringExecutor(
-            tableService, optimizingKeepTime, expireInterval, processKeepTime);
+            tableService,
+            optimizingKeepTime,
+            expireInterval,
+            processKeepTime,
+            historyExpirationActions);
     this.blockerExpiringExecutor = new BlockerExpiringExecutor(tableService);
     this.tableRefreshingExecutor =
         new TableRuntimeRefreshExecutor(

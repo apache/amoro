@@ -65,7 +65,7 @@ UPDATE=1 ./mvnw test -pl amoro-ams -am -Dtest=ConfigurationsTest
 pnpm install && pnpm dev:mock
 ```
 
-Key Maven profiles: `-Pspark-3.3`/`-Pspark-3.5`, `-Psupport-all-formats`, `-Pbuild-mixed-format-trino` (requires JDK 17).
+Key Maven profiles: `-Pspark-3.4`/`-Pspark-3.5`, `-Psupport-all-formats`, `-Pbuild-mixed-format-trino` (requires JDK 17).
 
 ### Validation Expectations
 
