@@ -159,6 +159,19 @@ public class TableRuntimeRefreshExecutor extends PeriodicTableScheduler {
       long lastOptimizedChangeSnapshotId = defaultTableRuntime.getLastOptimizedChangeSnapshotId();
       AmoroTable<?> table = loadTable(tableRuntime);
       defaultTableRuntime.refresh(table);
+      // A disabled time window temporarily pauses optimizing: stop running work and skip
+      // evaluation.
+      if (defaultTableRuntime.isOptimizingPausedByTimeWindow()) {
+        if (defaultTableRuntime.getOptimizingProcess() != null) {
+          logger.warn(
+              "Table {} is in the disabled time window, the running optimizing process is closed "
+                  + "and this optimizing round is discarded. Optimizing resumes after the window ends.",
+              defaultTableRuntime.getTableIdentifier());
+        }
+        defaultTableRuntime.closeRunningProcess();
+        return;
+      }
+
       MixedTable mixedTable = (MixedTable) table.originalTable();
       if (table.format() == TableFormat.ICEBERG) {
         try {

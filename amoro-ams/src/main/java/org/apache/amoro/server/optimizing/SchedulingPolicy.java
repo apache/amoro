@@ -111,9 +111,11 @@ public class SchedulingPolicy {
   private void fillSkipSet(Set<ServerTableIdentifier> originalSet) {
     long currentTime = System.currentTimeMillis();
     tableRuntimeMap.values().stream()
+        // Tables paused by a disabled time window are excluded from scheduling.
         .filter(
             tableRuntime ->
                 !isTablePending(tableRuntime)
+                    || tableRuntime.isOptimizingPausedByTimeWindow()
                     || currentTime - tableRuntime.getLastPlanTime()
                         < tableRuntime.getOptimizingConfig().getMinPlanInterval())
         .forEach(tableRuntime -> originalSet.add(tableRuntime.getTableIdentifier()));

@@ -57,8 +57,11 @@ import org.apache.amoro.server.optimizing.dra.DynamicAllocationState;
 import org.apache.amoro.server.resource.OptimizerInstance;
 import org.apache.amoro.server.resource.OptimizerThread;
 import org.apache.amoro.server.resource.QuotaProvider;
+import org.apache.amoro.server.scheduler.inline.OptimizingCommitExecutor;
+import org.apache.amoro.server.scheduler.inline.TableRuntimeRefreshExecutor;
 import org.apache.amoro.server.table.AMSTableTestBase;
 import org.apache.amoro.server.table.DefaultTableRuntime;
+import org.apache.amoro.server.table.TableService;
 import org.apache.amoro.shade.guava32.com.google.common.collect.ImmutableMap;
 import org.apache.amoro.shade.guava32.com.google.common.collect.Lists;
 import org.apache.amoro.shade.guava32.com.google.common.collect.Maps;
@@ -77,8 +80,11 @@ import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
 
 import java.lang.reflect.Field;
+import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executor;
@@ -202,6 +208,101 @@ public class TestOptimizingQueue extends AMSTableTestBase {
     Assert.assertNotNull(task);
     Assert.assertEquals(TaskRuntime.Status.SCHEDULED, task.getStatus());
     Assert.assertNull(queue.pollTask(optimizerThread, 0));
+    queue.dispose();
+  }
+
+  /** Checks that pending tables inside a disabled window are skipped by the scheduling policy. */
+  @Test
+  public void testDisabledTimeWindowSkipsScheduling() {
+    DefaultTableRuntime tableRuntime = initTableWithFiles();
+    SchedulingPolicy policy = new SchedulingPolicy(defaultResourceGroup());
+    policy.addTable(tableRuntime);
+    Assert.assertNotNull(policy.scheduleTable(new HashSet<>()));
+
+    disableOptimizingInTimeWindow(tableRuntime);
+    Assert.assertNull(policy.scheduleTable(new HashSet<>()));
+
+    OptimizingQueue queue = buildOptimizingGroupService(tableRuntime);
+    Assert.assertEquals(1, queue.getSchedulingPolicy().getTableRuntimeMap().size());
+    queue.dispose();
+  }
+
+  /** Checks that a recovered process is closed when the table is in a disabled window. */
+  @Test
+  public void testDisabledTimeWindowClosesRecoveredProcess() {
+    DefaultTableRuntime origin = initTableWithFiles();
+    OptimizingQueue queue = buildOptimizingGroupService(origin);
+    Assert.assertNotNull(queue.pollTask(optimizerThread, MAX_POLLING_TIME));
+    Assert.assertNotNull(origin.getOptimizingProcess());
+    queue.dispose();
+
+    disableOptimizingInTimeWindow(origin);
+    DefaultTableRuntime recoveredRuntime =
+        new DefaultTableRuntime(
+            origin.store(), () -> tableService().loadTable(origin.getTableIdentifier()));
+    Assert.assertNull(recoveredRuntime.getOptimizingProcess());
+    Assert.assertTrue(recoveredRuntime.getOptimizingStatus().isProcessing());
+    long lastOptimizedSnapshotId = recoveredRuntime.getLastOptimizedSnapshotId();
+
+    OptimizingQueue restartedQueue = buildOptimizingGroupService(recoveredRuntime);
+    Assert.assertEquals(1, restartedQueue.getSchedulingPolicy().getTableRuntimeMap().size());
+    Assert.assertEquals(lastOptimizedSnapshotId, recoveredRuntime.getLastOptimizedSnapshotId());
+    assertOptimizingPaused(recoveredRuntime, restartedQueue);
+    restartedQueue.dispose();
+  }
+
+  /** Checks that a table pauses in a disabled window and resumes scheduling after it ends. */
+  @Test
+  public void testDisabledTimeWindowResumesSchedulingOutsideWindow() {
+    DefaultTableRuntime tableRuntime = initTableWithFiles();
+    OptimizingQueue queue = buildOptimizingGroupService(tableRuntime);
+    Assert.assertNotNull(queue.pollTask(optimizerThread, MAX_POLLING_TIME));
+    Assert.assertNotNull(tableRuntime.getOptimizingProcess());
+
+    TableRuntimeRefreshExecutor refreshExecutor =
+        new TableRuntimeRefreshExecutor(tableService(), 1, 60000L, 1);
+    disableOptimizingInTimeWindow(tableRuntime);
+    refreshExecutor.execute(tableRuntime);
+    assertOptimizingPaused(tableRuntime, queue);
+
+    LocalTime now = LocalTime.now(ZoneId.systemDefault());
+    setDisabledTimeWindow(tableRuntime, timeWindow(now.minusHours(2), now.minusHours(1)));
+    Assert.assertFalse(tableRuntime.isOptimizingPausedByTimeWindow());
+
+    refreshExecutor.execute(tableRuntime);
+    Assert.assertEquals(OptimizingStatus.PENDING, tableRuntime.getOptimizingStatus());
+    tableRuntime.setLastPlanTime(0);
+    Assert.assertNotNull(queue.pollTask(optimizerThread, MAX_POLLING_TIME));
+    queue.dispose();
+  }
+
+  /** Checks that a committing optimize is cancelled when the table enters a disabled window. */
+  @Test
+  public void testDisabledTimeWindowCancelsCommittingProcess() {
+    DefaultTableRuntime tableRuntime = initTableWithFiles();
+    updateTableProperties(
+        tableRuntime, Map.of(TableProperties.SELF_OPTIMIZING_ALLOW_PARTIAL_COMMIT, "true"));
+    OptimizingQueue queue = buildOptimizingGroupService(tableRuntime);
+
+    // Run the task to completion, moving the optimizing process to COMMITTING.
+    TaskRuntime<?> task = queue.pollTask(optimizerThread, MAX_POLLING_TIME);
+    Assert.assertNotNull(task);
+    queue.ackTask(task.getTaskId(), optimizerThread);
+    queue.completeTask(
+        optimizerThread,
+        buildOptimizingTaskResult(task.getTaskId(), optimizerThread.getThreadId()));
+    Assert.assertEquals(OptimizingStatus.COMMITTING, tableRuntime.getOptimizingStatus());
+    Assert.assertNotNull(tableRuntime.getOptimizingProcess());
+
+    // A disabled window cancels the commit: the process is closed and this round is discarded.
+    OptimizingProcess process = tableRuntime.getOptimizingProcess();
+    long lastOptimizedSnapshotId = tableRuntime.getLastOptimizedSnapshotId();
+    disableOptimizingInTimeWindow(tableRuntime);
+    new CommitExecutorWrapper(tableService()).executeOnce(tableRuntime);
+
+    Assert.assertEquals(ProcessStatus.CLOSED, process.getStatus());
+    Assert.assertEquals(lastOptimizedSnapshotId, tableRuntime.getLastOptimizedSnapshotId());
+    assertOptimizingPaused(tableRuntime, queue);
     queue.dispose();
   }
 
@@ -1213,5 +1314,23 @@ public class TestOptimizingQueue extends AMSTableTestBase {
     OptimizingTaskResult optimizingTaskResult = new OptimizingTaskResult(taskId, threadId);
     optimizingTaskResult.setErrorMessage("error");
     return optimizingTaskResult;
+  }
+
+  /** Checks that no process is running and no task can be scheduled for the table. */
+  private void assertOptimizingPaused(DefaultTableRuntime tableRuntime, OptimizingQueue queue) {
+    Assert.assertNull(tableRuntime.getOptimizingProcess());
+    Assert.assertEquals(OptimizingStatus.IDLE, tableRuntime.getOptimizingStatus());
+    Assert.assertNull(queue.pollTask(optimizerThread, 0));
+  }
+
+  private static class CommitExecutorWrapper extends OptimizingCommitExecutor {
+    CommitExecutorWrapper(TableService tableService) {
+      super(tableService, 1);
+    }
+
+    /** Exposes the protected executor entry point for testing without mocks. */
+    void executeOnce(DefaultTableRuntime tableRuntime) {
+      execute(tableRuntime);
+    }
   }
 }

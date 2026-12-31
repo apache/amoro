@@ -21,10 +21,30 @@ package org.apache.amoro.config;
 import org.apache.amoro.shade.guava32.com.google.common.base.MoreObjects;
 import org.apache.amoro.shade.guava32.com.google.common.base.Objects;
 import org.apache.amoro.shade.jackson2.com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import org.apache.commons.lang3.StringUtils;
+
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /** Configuration for optimizing process scheduling and executing. */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class OptimizingConfig {
+
+  /** Delimiter between multiple disabled time windows. */
+  private static final String WINDOW_DELIMITER = ",";
+  /** Delimiter between the start time and end time of one window. */
+  private static final String TIME_DELIMITER = "-";
+
+  private static final Pattern TIME_WINDOW_PATTERN =
+      Pattern.compile("(\\d{1,2})(?::(\\d{1,2}))?-(\\d{1,2})(?::(\\d{1,2}))?");
 
   // self-optimizing.enabled
   private boolean enabled;
@@ -39,6 +59,12 @@ public class OptimizingConfig {
 
   // self-optimizing.group
   private String optimizerGroup;
+
+  // self-optimizing.disabled-time-window
+  private String disabledTimeWindow;
+
+  // Parsed form of disabledTimeWindow; rebuilt by the setter after JSON deserialization.
+  private transient List<LocalTime[]> disabledTimeWindows = Collections.emptyList();
 
   // self-optimizing.execute.num-retries
   private int maxExecuteRetryCount;
@@ -163,6 +189,100 @@ public class OptimizingConfig {
   public OptimizingConfig setOptimizerGroup(String optimizerGroup) {
     this.optimizerGroup = optimizerGroup;
     return this;
+  }
+
+  public String getDisabledTimeWindow() {
+    return disabledTimeWindow;
+  }
+
+  /**
+   * Parses comma-separated disabled windows in {@code H[:mm]-H[:mm]} form and stores their
+   * canonical {@code HH:mm-HH:mm} representation. Blank values clear the setting.
+   */
+  public OptimizingConfig setDisabledTimeWindow(String disabledTimeWindow) {
+    if (StringUtils.isBlank(disabledTimeWindow)) {
+      this.disabledTimeWindow = null;
+      this.disabledTimeWindows = Collections.emptyList();
+      return this;
+    }
+
+    String compactTimeWindow = disabledTimeWindow.replaceAll("\\s+", "");
+    List<LocalTime[]> windows = parseDisabledTimeWindows(compactTimeWindow);
+    this.disabledTimeWindows = windows;
+    this.disabledTimeWindow =
+        windows.stream()
+            .map(window -> window[0] + TIME_DELIMITER + window[1])
+            .collect(Collectors.joining(WINDOW_DELIMITER));
+    return this;
+  }
+
+  private static List<LocalTime[]> parseDisabledTimeWindows(String compactTimeWindow) {
+    List<LocalTime[]> windows = new ArrayList<>();
+    try {
+      for (String segment : compactTimeWindow.split(WINDOW_DELIMITER, -1)) {
+        Matcher matcher = TIME_WINDOW_PATTERN.matcher(segment);
+        if (!matcher.matches()) {
+          throw timeWindowParseException(
+              compactTimeWindow,
+              "each time window must look like '9:00-18:00' or '22:00-06:00', "
+                  + "minutes are optional, e.g. '9-18' equals '09:00-18:00'");
+        }
+
+        LocalTime start = parseWindowTime(matcher, 1);
+        LocalTime end = parseWindowTime(matcher, 3);
+        if (start.equals(end)) {
+          throw timeWindowParseException(
+              compactTimeWindow, "start and end of a time window must differ");
+        }
+
+        windows.add(new LocalTime[] {start, end});
+      }
+    } catch (DateTimeException e) {
+      throw timeWindowParseException(
+          compactTimeWindow, "hours must be between 0 and 23, minutes between 0 and 59");
+    }
+    return windows;
+  }
+
+  private static LocalTime parseWindowTime(Matcher matcher, int hourGroup) {
+    String minute = matcher.group(hourGroup + 1);
+    return LocalTime.of(
+        Integer.parseInt(matcher.group(hourGroup)), minute == null ? 0 : Integer.parseInt(minute));
+  }
+
+  /**
+   * Returns whether the given time is inside any disabled time window. Window bounds are inclusive
+   * and a window whose start is after its end spans midnight.
+   */
+  public boolean isInDisabledTimeWindow(long currentTimeMillis) {
+    if (disabledTimeWindows.isEmpty()) {
+      return false;
+    }
+
+    LocalTime now =
+        Instant.ofEpochMilli(currentTimeMillis).atZone(ZoneId.systemDefault()).toLocalTime();
+    return disabledTimeWindows.stream().anyMatch(window -> containsTime(window, now));
+  }
+
+  private static boolean containsTime(LocalTime[] window, LocalTime time) {
+    LocalTime start = window[0];
+    LocalTime end = window[1];
+    // time >= start
+    boolean atOrAfterStart = time.compareTo(start) >= 0;
+    // time <= end
+    boolean atOrBeforeEnd = time.compareTo(end) <= 0;
+    if (start.isAfter(end)) {
+      // Overnight window, e.g. 22:00-06:00: it covers both sides of midnight.
+      return atOrAfterStart || atOrBeforeEnd;
+    }
+
+    // Same-day window, e.g. 02:00-06:00: inclusive bounds.
+    return atOrAfterStart && atOrBeforeEnd;
+  }
+
+  private static IllegalArgumentException timeWindowParseException(String input, String reason) {
+    return new IllegalArgumentException(
+        String.format("Invalid disabled time window: '%s', %s", input, reason));
   }
 
   public int getMaxExecuteRetryCount() {
@@ -415,6 +535,7 @@ public class OptimizingConfig {
         && baseRefreshInterval == that.baseRefreshInterval
         && hiveRefreshInterval == that.hiveRefreshInterval
         && Objects.equal(optimizerGroup, that.optimizerGroup)
+        && Objects.equal(disabledTimeWindow, that.disabledTimeWindow)
         && Objects.equal(minPlanInterval, that.minPlanInterval)
         && Objects.equal(evaluationMseTolerance, that.evaluationMseTolerance)
         && Objects.equal(evaluationFallbackInterval, that.evaluationFallbackInterval)
@@ -432,6 +553,7 @@ public class OptimizingConfig {
         allowPartialCommit,
         targetQuota,
         optimizerGroup,
+        disabledTimeWindow,
         maxExecuteRetryCount,
         maxCommitRetryCount,
         targetSize,
@@ -465,6 +587,7 @@ public class OptimizingConfig {
         .add("commitOnPartialSuccess", allowPartialCommit)
         .add("targetQuota", targetQuota)
         .add("optimizerGroup", optimizerGroup)
+        .add("disabledTimeWindow", disabledTimeWindow)
         .add("maxExecuteRetryCount", maxExecuteRetryCount)
         .add("maxCommitRetryCount", maxCommitRetryCount)
         .add("targetSize", targetSize)
