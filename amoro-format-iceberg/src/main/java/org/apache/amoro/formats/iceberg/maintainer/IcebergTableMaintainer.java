@@ -90,6 +90,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoField;
 import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
@@ -1185,9 +1186,21 @@ public class IcebergTableMaintainer implements TableMaintainer {
         }
       }
     } else if (type.typeId() == Type.TypeID.STRING) {
+      TemporalAccessor parsed;
+      try {
+        parsed = formatter.parse(upperBound.toString());
+      } catch (DateTimeParseException e) {
+        // Iceberg truncates string bounds (truncate(16) by default) and rounds the last kept
+        // character up, so a bound of a longer value does not match the pattern. The bound is
+        // still not smaller than any value in the file, so compare it as a string, as the scan
+        // filter does. A bound that fails to parse for another reason, such as a value that does
+        // not match the pattern, takes the same path.
+        return upperBound.toString().compareTo((String) expireValue) <= 0
+            ? Literal.of(0L)
+            : literal;
+      }
       // Keep the time of day when the pattern has one, so that the upper bound is not moved back
       // to the start of its day and compared as older than it is.
-      TemporalAccessor parsed = formatter.parse(upperBound.toString());
       LocalDateTime upperBoundDateTime =
           parsed.isSupported(ChronoField.HOUR_OF_DAY)
               ? LocalDateTime.from(parsed)
