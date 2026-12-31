@@ -61,6 +61,7 @@ import org.slf4j.LoggerFactory;
 import java.lang.reflect.InvocationTargetException;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.ServiceLoader;
 
@@ -255,7 +256,7 @@ public class SparkUnifiedCatalogBase implements TableCatalog, SupportsNamespaces
     if (StringUtils.isBlank(provider)) {
       throw new IllegalArgumentException("table provider is required.");
     }
-    TableFormat format = TableFormat.valueOf(provider.toUpperCase());
+    TableFormat format = TableFormat.valueOf(provider.toUpperCase(Locale.ROOT));
     TableCatalog catalog = tableCatalog(format);
     unifiedCatalog.refresh();
     properties =
@@ -310,7 +311,7 @@ public class SparkUnifiedCatalogBase implements TableCatalog, SupportsNamespaces
   }
 
   private TableCatalog initializeTableCatalog(TableFormat format) {
-    String catalogOptions = format.name().toLowerCase().replace("_", "-") + ".spark-catalog-impl";
+    String catalogOptions = format.name().toLowerCase(Locale.ROOT).replace("_", "-") + ".spark-catalog-impl";
     String impl = unifiedCatalog.properties().get(catalogOptions);
     if (StringUtils.isBlank(impl)) {
       impl = defaultTableCatalogImplMap.get(format);
