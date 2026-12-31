@@ -39,7 +39,7 @@ function sortLineChartDataByKey(obj: ILineChartOriginalData = {}, sortCallback: 
 
 /**
  * Generate a line chart option based on the original data
- * @param titleText chart title text, needs to be internationalized
+ * @param _titleText chart title text, needs to be internationalized
  * @param data
  * @returns Echarts options
  */

@@ -220,7 +220,8 @@ onMounted(() => {
           <span>{{ record.optimizeStatus }}</span>
         </template>
         <template v-if="column.dataIndex === 'operation'">
-          <span v-if="writable"
+          <span
+            v-if="writable"
             class="primary-link" :class="{ disabled: record.container === 'external' }"
             @click="releaseModal(record)"
           >
@@ -229,12 +230,12 @@ onMounted(() => {
         </template>
         <template v-if="column.dataIndex === 'operationGroup'">
           <template v-if="writable">
-          <span class="primary-link g-mr-12" @click="editGroup(record)">
-            {{ t('edit') }}
-          </span>
-          <span class="primary-link" @click="removeGroup(record)">
-            {{ t('remove') }}
-          </span>
+            <span class="primary-link g-mr-12" @click="editGroup(record)">
+              {{ t('edit') }}
+            </span>
+            <span class="primary-link" @click="removeGroup(record)">
+              {{ t('remove') }}
+            </span>
           </template>
         </template>
       </template>
