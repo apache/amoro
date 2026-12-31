@@ -89,7 +89,6 @@ public class TestOptimizingConfig {
     Assertions.assertTrue(config.toString().contains("useRoaringBitmapInPlanning=true"));
   }
 
-  
   /** Checks that a disabled time window only matches the times it covers. */
   @ParameterizedTest
   @MethodSource("disabledTimeWindowMatchingCases")
