@@ -409,7 +409,7 @@ public class MixedTableMaintainer implements TableMaintainer {
           // The change data ttl time
           now - getSnapshotsKeepTime(),
           // The latest flink committed snapshot should not be expired for recovering flink job
-          fetchLatestFlinkCommittedSnapshotTime(table));
+          fetchRetainedFlinkCommittedSnapshotTime(now));
     }
 
     public void expireFiles(long ttlPoint) {
@@ -567,7 +567,7 @@ public class MixedTableMaintainer implements TableMaintainer {
           // The latest non-optimized snapshot should not be expired for data expiring
           dataExpiringSnapshotTime,
           // The latest flink committed snapshot should not be expired for recovering flink job
-          fetchLatestFlinkCommittedSnapshotTime(table),
+          fetchRetainedFlinkCommittedSnapshotTime(now),
           // The latest snapshot contains the optimized sequence should not be expired for MOR
           fetchLatestOptimizedSequenceSnapshotTime(table));
     }

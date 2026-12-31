@@ -413,25 +413,28 @@ public class IcebergTableMaintainer implements TableMaintainer {
   }
 
   public long mustOlderThan(long now) {
-    long mustOlderThan =
-        min(
-            // The snapshots keep time
-            now - snapshotsKeepTime(),
-            // The snapshot optimizing plan based should not be expired for committing
-            fetchOptimizingPlanSnapshotTime(table),
-            // The latest non-optimized snapshot should not be expired for data expiring
-            fetchLatestNonOptimizedSnapshotTime(table));
+    return min(
+        // The snapshots keep time
+        now - snapshotsKeepTime(),
+        // The snapshot optimizing plan based should not be expired for committing
+        fetchOptimizingPlanSnapshotTime(table),
+        // The latest non-optimized snapshot should not be expired for data expiring
+        fetchLatestNonOptimizedSnapshotTime(table),
+        // The latest flink committed snapshot should not be expired for recovering flink job
+        fetchRetainedFlinkCommittedSnapshotTime(now));
+  }
 
+  /**
+   * Returns the timestamp of the latest flink committed snapshot that should be retained, or {@link
+   * Long#MAX_VALUE} if it is older than the configured flink checkpoint retention.
+   */
+  protected long fetchRetainedFlinkCommittedSnapshotTime(long now) {
     long latestFlinkCommitTime = fetchLatestFlinkCommittedSnapshotTime(table);
     long flinkCkRetainMillis = context.getTableConfiguration().getFlinkCheckpointRetention();
-    if ((now - latestFlinkCommitTime) > flinkCkRetainMillis) {
-      // exceed configured flink checkpoint retain time, no need to consider flink committed
-      // snapshot
-      return mustOlderThan;
-    } else {
-      // keep at least flink committed snapshot for flink job recovering
-      return min(mustOlderThan, latestFlinkCommitTime);
-    }
+    // exceed configured flink checkpoint retention, no need to keep the flink committed snapshot
+    return (now - latestFlinkCommitTime) > flinkCkRetainMillis
+        ? Long.MAX_VALUE
+        : latestFlinkCommitTime;
   }
 
   public long snapshotsKeepTime() {

@@ -181,6 +181,35 @@ public class TestSnapshotExpire extends ExecutorTestBase {
   }
 
   @Test
+  public void testExpireFlinkLatestCommitBeyondRetention4ChangeTable() {
+    Assume.assumeTrue(isKeyedTable());
+    KeyedTable testKeyedTable = getMixedTable().asKeyedTable();
+    insertChangeDataFiles(testKeyedTable, 1);
+
+    AppendFiles appendFiles = testKeyedTable.changeTable().newAppend();
+    appendFiles.set(FLINK_MAX_COMMITTED_CHECKPOINT_ID, "100");
+    appendFiles.commit();
+    Snapshot checkpointSnapshot = testKeyedTable.changeTable().currentSnapshot();
+
+    insertChangeDataFiles(testKeyedTable, 2);
+    Snapshot lastSnapshot = testKeyedTable.changeTable().currentSnapshot();
+
+    waitUntilAfter(checkpointSnapshot.timestampMillis());
+    testKeyedTable
+        .updateProperties()
+        .set(TableProperties.CHANGE_DATA_TTL, "0")
+        .set(TableProperties.SNAPSHOT_FLINK_CHECKPOINT_RETENTION, "0")
+        .commit();
+
+    new MixedTableMaintainer(testKeyedTable, TestTableMaintainerContext.of(testKeyedTable))
+        .expireSnapshots();
+
+    Assert.assertEquals(1, Iterables.size(testKeyedTable.changeTable().snapshots()));
+    Assert.assertEquals(
+        lastSnapshot.snapshotId(), testKeyedTable.changeTable().currentSnapshot().snapshotId());
+  }
+
+  @Test
   public void testNotExpireFlinkLatestCommit4All() {
     UnkeyedTable table =
         isKeyedTable()
@@ -214,6 +243,36 @@ public class TestSnapshotExpire extends ExecutorTestBase {
     expectedSnapshots.add(lastSnapshot);
     Assert.assertTrue(
         Iterators.elementsEqual(expectedSnapshots.iterator(), table.snapshots().iterator()));
+  }
+
+  @Test
+  public void testExpireFlinkLatestCommitBeyondRetention4All() {
+    UnkeyedTable table =
+        isKeyedTable()
+            ? getMixedTable().asKeyedTable().baseTable()
+            : getMixedTable().asUnkeyedTable();
+    writeAndCommitBaseStore(table);
+
+    AppendFiles appendFiles = table.newAppend();
+    appendFiles.set(FLINK_MAX_COMMITTED_CHECKPOINT_ID, "100");
+    appendFiles.commit();
+    Snapshot checkpointSnapshot = table.currentSnapshot();
+
+    writeAndCommitBaseStore(table);
+    Snapshot lastSnapshot = table.currentSnapshot();
+
+    waitUntilAfter(checkpointSnapshot.timestampMillis());
+    table
+        .updateProperties()
+        .set(TableProperties.SNAPSHOT_KEEP_DURATION, "0")
+        .set(TableProperties.SNAPSHOT_FLINK_CHECKPOINT_RETENTION, "0")
+        .commit();
+
+    new MixedTableMaintainer(getMixedTable(), TestTableMaintainerContext.of(table))
+        .expireSnapshots();
+
+    Assert.assertEquals(1, Iterables.size(table.snapshots()));
+    Assert.assertEquals(lastSnapshot.snapshotId(), table.currentSnapshot().snapshotId());
   }
 
   @Test
