@@ -46,9 +46,12 @@ import java.util.stream.Stream;
 public class AuthenticatedHadoopFileIO extends HadoopFileIO
     implements AuthenticatedFileIO, SupportsPrefixOperations, SupportsFileSystemOperations {
 
+  // Preserve compatibility with optimizers using the original package-private constructor.
+  private static final long serialVersionUID = 7826112849333541024L;
+
   private final TableMetaStore tableMetaStore;
 
-  AuthenticatedHadoopFileIO(TableMetaStore tableMetaStore) {
+  protected AuthenticatedHadoopFileIO(TableMetaStore tableMetaStore) {
     super(tableMetaStore.getConfiguration());
     this.tableMetaStore = tableMetaStore;
   }

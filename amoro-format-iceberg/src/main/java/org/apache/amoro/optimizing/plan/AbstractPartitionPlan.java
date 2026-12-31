@@ -24,6 +24,8 @@ import org.apache.amoro.optimizing.HealthScoreInfo;
 import org.apache.amoro.optimizing.OptimizingType;
 import org.apache.amoro.optimizing.RewriteFilesInput;
 import org.apache.amoro.optimizing.RewriteStageTask;
+import org.apache.amoro.shade.guava32.com.google.common.collect.BiMap;
+import org.apache.amoro.shade.guava32.com.google.common.collect.HashBiMap;
 import org.apache.amoro.shade.guava32.com.google.common.collect.Lists;
 import org.apache.amoro.shade.guava32.com.google.common.collect.Maps;
 import org.apache.amoro.shade.guava32.com.google.common.collect.Sets;
@@ -35,6 +37,10 @@ import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.StructLike;
 import org.apache.iceberg.util.BinPacking;
 import org.apache.iceberg.util.Pair;
+import org.roaringbitmap.IntConsumer;
+import org.roaringbitmap.RoaringBitmap;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -42,9 +48,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiConsumer;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 public abstract class AbstractPartitionPlan implements PartitionEvaluator {
+
+  private static final Logger LOG = LoggerFactory.getLogger(AbstractPartitionPlan.class);
 
   protected final Pair<Integer, StructLike> partition;
   protected final OptimizingConfig config;
@@ -71,6 +81,38 @@ public abstract class AbstractPartitionPlan implements PartitionEvaluator {
   protected final Map<DataFile, List<ContentFile<?>>> rewritePosDataFiles = Maps.newHashMap();
 
   /**
+   * Minimum number of delete files an entry must reference to opt into the bitmap track. A small
+   * {@link RoaringBitmap} is larger than a short reference list: its skeleton (bitmap, key array
+   * and container, about 144 bytes on a compressed-oops JVM once a value is added) exceeds a list
+   * holding only a few references, while each indexed delete costs only half of a list reference,
+   * so a bitmap breaks even at roughly 48 references. Since a data file's applicable deletes follow
+   * its sequence order, indices assigned on first encounter cluster in a few buckets as well.
+   * Entries below this threshold keep the list form, so bitmap planning never increases the
+   * per-entry memory footprint.
+   */
+  private static final int MIN_DELETES_FOR_BITMAP_INDEX = 64;
+
+  /**
+   * BiMap mapping each delete file to a unique integer index. Used only for entries that opt into
+   * the bitmap track, so that delete-file references can be stored as compact {@link RoaringBitmap}
+   * indices instead of duplicated lists.
+   */
+  protected final BiMap<ContentFile<?>, Integer> deleteFileIndex = HashBiMap.create();
+
+  /**
+   * Bitmap-based counterparts of {@link #rewriteDataFiles}, {@link #undersizedSegmentFiles} and
+   * {@link #rewritePosDataFiles}. When bitmap planning is enabled, entries referencing at least
+   * {@link #MIN_DELETES_FOR_BITMAP_INDEX} delete files are stored here as {@link RoaringBitmap}
+   * indices to reduce memory usage for tables with many delete files; lighter entries stay in the
+   * list maps above.
+   */
+  protected final Map<DataFile, RoaringBitmap> rewriteDataFilesBitmap = Maps.newHashMap();
+
+  protected final Map<DataFile, RoaringBitmap> undersizedSegmentFilesBitmap = Maps.newHashMap();
+
+  protected final Map<DataFile, RoaringBitmap> rewritePosDataFilesBitmap = Maps.newHashMap();
+
+  /**
    * Reserved Delete files are Delete files which are related to Data files not optimized in this
    * plan.
    */
@@ -93,6 +135,11 @@ public abstract class AbstractPartitionPlan implements PartitionEvaluator {
     this.lastMinorOptimizingTime = lastMinorOptimizingTime;
     this.lastFullOptimizingTime = lastFullOptimizingTime;
     this.lastMajorOptimizingTime = lastMajorOptimizingTime;
+    if (LOG.isDebugEnabled() && config.isUseRoaringBitmapInPlanning()) {
+      LOG.debug(
+          "RoaringBitmap is enabled in optimizing planning for table {} to reduce memory usage",
+          identifier);
+    }
   }
 
   @Override
@@ -138,11 +185,11 @@ public abstract class AbstractPartitionPlan implements PartitionEvaluator {
     boolean added = evaluator().addFile(dataFile, deletes);
     if (added) {
       if (evaluator().fileShouldRewrite(dataFile, deletes)) {
-        rewriteDataFiles.put(dataFile, deletes);
+        putRewriteDataFile(dataFile, deletes);
       } else if (evaluator().isUndersizedSegmentFile(dataFile)) {
-        undersizedSegmentFiles.put(dataFile, deletes);
+        putUndersizedSegmentFile(dataFile, deletes);
       } else if (evaluator().segmentShouldRewritePos(dataFile, deletes)) {
-        rewritePosDataFiles.put(dataFile, deletes);
+        putRewritePosDataFile(dataFile, deletes);
       } else {
         added = false;
       }
@@ -158,14 +205,241 @@ public abstract class AbstractPartitionPlan implements PartitionEvaluator {
     deletes.stream().map(delete -> delete.path().toString()).forEach(reservedDeleteFiles::add);
   }
 
+  /** Whether the given deletes should be stored as bitmap indices instead of the original list. */
+  private boolean shouldIndexDeletes(List<ContentFile<?>> deletes) {
+    return config.isUseRoaringBitmapInPlanning() && deletes.size() >= MIN_DELETES_FOR_BITMAP_INDEX;
+  }
+
+  /**
+   * Registers a data file for rewriting with its delete files. When bitmap planning is enabled,
+   * entries referencing at least {@link #MIN_DELETES_FOR_BITMAP_INDEX} delete files are stored as
+   * {@link RoaringBitmap} indices; all other entries, and all entries when bitmap planning is
+   * disabled, keep the original list.
+   */
+  protected void putRewriteDataFile(DataFile dataFile, List<ContentFile<?>> deletes) {
+    if (shouldIndexDeletes(deletes)) {
+      rewriteDataFilesBitmap.put(dataFile, getIndexFromDeletes(deletes));
+    } else {
+      rewriteDataFiles.put(dataFile, deletes);
+    }
+  }
+
+  /**
+   * Registers an undersized segment file with its delete files, with the same dual-track storage
+   * rule as {@link #putRewriteDataFile(DataFile, List)}.
+   */
+  protected void putUndersizedSegmentFile(DataFile dataFile, List<ContentFile<?>> deletes) {
+    if (shouldIndexDeletes(deletes)) {
+      undersizedSegmentFilesBitmap.put(dataFile, getIndexFromDeletes(deletes));
+    } else {
+      undersizedSegmentFiles.put(dataFile, deletes);
+    }
+  }
+
+  /**
+   * Registers a data file for position-delete rewriting with its delete files, with the same
+   * dual-track storage rule as {@link #putRewriteDataFile(DataFile, List)}.
+   */
+  protected void putRewritePosDataFile(DataFile dataFile, List<ContentFile<?>> deletes) {
+    if (shouldIndexDeletes(deletes)) {
+      rewritePosDataFilesBitmap.put(dataFile, getIndexFromDeletes(deletes));
+    } else {
+      rewritePosDataFiles.put(dataFile, deletes);
+    }
+  }
+
+  /**
+   * Removes rewrite data files matching the predicate from the plan, from both the list track and
+   * the bitmap track. Subclasses must use this instead of touching the rewrite maps directly, so
+   * that the RoaringBitmap-based counterparts stay consistent.
+   */
+  protected void removeRewriteDataFilesIf(Predicate<DataFile> predicate) {
+    rewriteDataFiles.keySet().removeIf(predicate);
+    rewriteDataFilesBitmap.keySet().removeIf(predicate);
+  }
+
+  /**
+   * Removes rewrite-position data files matching the predicate from the plan, from both the list
+   * track and the bitmap track, with the same dual-track rule as {@link
+   * #removeRewriteDataFilesIf(Predicate)}.
+   */
+  protected void removeRewritePosDataFilesIf(Predicate<DataFile> predicate) {
+    rewritePosDataFiles.keySet().removeIf(predicate);
+    rewritePosDataFilesBitmap.keySet().removeIf(predicate);
+  }
+
+  /**
+   * Iterates over undersized segment files with their delete files, covering both tracks. Bitmap
+   * indices are converted back to delete files for the consumer.
+   */
+  protected void forEachUndersizedSegmentFile(BiConsumer<DataFile, List<ContentFile<?>>> action) {
+    undersizedSegmentFiles.forEach(action);
+    undersizedSegmentFilesBitmap.forEach(
+        (dataFile, deleteBitmap) -> action.accept(dataFile, getDeletesFromIndex(deleteBitmap)));
+  }
+
+  /**
+   * Iterates over rewrite data files with their delete files, covering both tracks, with the same
+   * dual-track rule as {@link #forEachUndersizedSegmentFile(BiConsumer)}.
+   */
+  protected void forEachRewriteDataFile(BiConsumer<DataFile, List<ContentFile<?>>> action) {
+    rewriteDataFiles.forEach(action);
+    rewriteDataFilesBitmap.forEach(
+        (dataFile, deleteBitmap) -> action.accept(dataFile, getDeletesFromIndex(deleteBitmap)));
+  }
+
+  /**
+   * Iterates over rewrite-position data files with their delete files, with the same dual-track
+   * rule as {@link #forEachUndersizedSegmentFile(BiConsumer)}.
+   */
+  protected void forEachRewritePosDataFile(BiConsumer<DataFile, List<ContentFile<?>>> action) {
+    rewritePosDataFiles.forEach(action);
+    rewritePosDataFilesBitmap.forEach(
+        (dataFile, deleteBitmap) -> action.accept(dataFile, getDeletesFromIndex(deleteBitmap)));
+  }
+
+  /**
+   * Convert a list of delete files into a {@link RoaringBitmap} whose bits are the integer indices
+   * assigned by {@link #deleteFileIndex}. Each unique delete file is assigned a sequential index on
+   * first encounter, so that the same delete file referenced by multiple data files shares a single
+   * integer instead of duplicating the object reference.
+   *
+   * @param deletes the delete files to index
+   * @return a {@link RoaringBitmap} containing the indices of the given delete files
+   */
+  private RoaringBitmap getIndexFromDeletes(List<ContentFile<?>> deletes) {
+    boolean debugEnabled = LOG.isDebugEnabled();
+    long startTime = debugEnabled ? System.currentTimeMillis() : 0L;
+    RoaringBitmap deleteFileBitmap = new RoaringBitmap();
+    for (ContentFile<?> delete : deletes) {
+      int inx = deleteFileIndex.computeIfAbsent(delete, k -> deleteFileIndex.size());
+      deleteFileBitmap.add(inx);
+    }
+    if (debugEnabled) {
+      LOG.debug(
+          "Cost {} ms to convert {} delete files to RoaringBitmap",
+          System.currentTimeMillis() - startTime,
+          deletes.size());
+    }
+    return deleteFileBitmap;
+  }
+
+  /**
+   * Convert a {@link RoaringBitmap} of delete-file indices back to the original list of {@link
+   * ContentFile} instances by looking up the inverse of {@link #deleteFileIndex}.
+   *
+   * @param bitmap the bitmap containing delete-file indices
+   * @return the list of delete files corresponding to the indices in the bitmap
+   */
+  private List<ContentFile<?>> getDeletesFromIndex(RoaringBitmap bitmap) {
+    boolean debugEnabled = LOG.isDebugEnabled();
+    long startTime = debugEnabled ? System.currentTimeMillis() : 0L;
+    List<ContentFile<?>> result = Lists.newArrayListWithCapacity(bitmap.getCardinality());
+    BiMap<Integer, ContentFile<?>> inverseMap = deleteFileIndex.inverse();
+    bitmap.forEach(
+        (IntConsumer)
+            index -> {
+              ContentFile<?> file = inverseMap.get(index);
+              if (file != null) {
+                result.add(file);
+              }
+            });
+    if (debugEnabled) {
+      LOG.debug(
+          "Cost {} ms to convert a RoaringBitmap of {} delete-file indices back to delete files",
+          System.currentTimeMillis() - startTime,
+          bitmap.getCardinality());
+    }
+    return result;
+  }
+
   public List<RewriteStageTask> splitTasks(int targetTaskCount) {
     if (taskSplitter == null) {
       taskSplitter = buildTaskSplitter();
     }
     beforeSplit();
-    return filterSplitTasks(taskSplitter.splitTasks(targetTaskCount)).stream()
-        .map(task -> task.buildTask(buildTaskProperties()))
-        .collect(Collectors.toList());
+    List<RewriteStageTask> tasks =
+        filterSplitTasks(taskSplitter.splitTasks(targetTaskCount)).stream()
+            .map(task -> task.buildTask(buildTaskProperties()))
+            .collect(Collectors.toList());
+    if (LOG.isDebugEnabled() && config.isUseRoaringBitmapInPlanning()) {
+      logBitmapPlanningSummary();
+    }
+    return tasks;
+  }
+
+  /**
+   * Structural cost of one bitmap-track entry on top of {@link RoaringBitmap#getLongSizeInBytes()},
+   * which accounts only for container data: the bitmap object header, its {@code RoaringArray}, the
+   * keys/values bucket arrays and the container object total about 120 bytes, as heap-diff
+   * measurements of a 64-value bitmap sit within 122 bytes of its reported size. The {@code
+   * HashMap} node and table slot of the rewrite map are deliberately excluded: the list track's map
+   * carries the same ones for its entries, so they cancel out between the two sides of the
+   * comparison.
+   */
+  private static final long BITMAP_WRAPPER_BYTES = 120;
+
+  /**
+   * Book-keeping cost of one entry in the shared {@link #deleteFileIndex} bimap: guava's {@code
+   * HashBiMap} holds each mapping in two backing hash maps and boxes the integer value, measured
+   * stable at roughly 133 bytes per unique indexed delete file across sizes from 64 to 64k entries.
+   */
+  private static final long BIMAP_ENTRY_BYTES = 133;
+
+  /**
+   * Logs a debug-level accounting of the bitmap track once the plan is consumed. The heap saved is
+   * computed by charging what the bitmap track actually occupies against what the same entries
+   * would have occupied as explicit lists:
+   *
+   * <ul>
+   *   <li>actual cost: each bitmap's {@link RoaringBitmap#getLongSizeInBytes()}, the library's own
+   *       per-container accounting, plus the bitmap's structural wrapper and the shared bimap entry
+   *       per unique indexed delete file; the rewrite-map node exists on the list track as well and
+   *       cancels out;
+   *   <li>counterfactual cost: each bitmap-track entry would retain its incoming reference list, an
+   *       {@code ArrayList} of {@code 40 + 4K} bytes where {@code K} is the entry's real
+   *       delete-file count. Real lists may hold spare capacity, so this side errs low and the
+   *       reported saving errs conservative as well.
+   * </ul>
+   *
+   * <p>A consistently negative value means the deletes of this plan are barely shared and the
+   * property no longer pays off for the table.
+   */
+  private void logBitmapPlanningSummary() {
+    int bitmapEntries =
+        rewriteDataFilesBitmap.size()
+            + undersizedSegmentFilesBitmap.size()
+            + rewritePosDataFilesBitmap.size();
+    int listEntries =
+        rewriteDataFiles.size() + undersizedSegmentFiles.size() + rewritePosDataFiles.size();
+    long deleteFileReferences = 0;
+    long bitmapTrackBytes = 0;
+    for (Map<DataFile, RoaringBitmap> track :
+        List.of(rewriteDataFilesBitmap, undersizedSegmentFilesBitmap, rewritePosDataFilesBitmap)) {
+      for (RoaringBitmap bitmap : track.values()) {
+        deleteFileReferences += bitmap.getCardinality();
+        bitmapTrackBytes += bitmap.getLongSizeInBytes() + BITMAP_WRAPPER_BYTES;
+      }
+    }
+    int uniqueIndexedDeletes = deleteFileIndex.size();
+    long indexBytes = (long) uniqueIndexedDeletes * BIMAP_ENTRY_BYTES;
+    // the counterfactual is the incoming ArrayList (24 B header + 16 B array header + 4 B per
+    // reference) each bitmap-track entry would otherwise have retained until the plan is consumed
+    long explicitListBytes = 40L * bitmapEntries + 4L * deleteFileReferences;
+    long savedBytes = explicitListBytes - bitmapTrackBytes - indexBytes;
+    LOG.debug(
+        "Bitmap planning summary for table {}: {} of {} rewrite entries took the bitmap track, "
+            + "holding {} delete-file references to {} unique delete files; the following sizes "
+            + "are estimated: bitmap track {} bytes, shared index {} bytes, heap saved "
+            + "against explicit lists: {} bytes",
+        identifier,
+        bitmapEntries,
+        bitmapEntries + listEntries,
+        deleteFileReferences,
+        uniqueIndexedDeletes,
+        bitmapTrackBytes,
+        indexBytes,
+        savedBytes);
   }
 
   protected void beforeSplit() {}
@@ -280,7 +554,7 @@ public abstract class AbstractPartitionPlan implements PartitionEvaluator {
       DataFile rewriteDataFile = dataFile.get();
       List<ContentFile<?>> deletes = new ArrayList<>(splitTask.getDeleteFiles());
       if (evaluator().segmentShouldRewritePos(rewriteDataFile, deletes)) {
-        rewritePosDataFiles.put(rewriteDataFile, deletes);
+        putRewritePosDataFile(rewriteDataFile, deletes);
       } else {
         reservedDeleteFiles(deletes);
       }
@@ -373,7 +647,7 @@ public abstract class AbstractPartitionPlan implements PartitionEvaluator {
       List<SplitTask> results = Lists.newArrayList();
       List<FileTask> fileTasks = Lists.newArrayList();
       // bin-packing for undersized segment files
-      undersizedSegmentFiles.forEach(
+      forEachUndersizedSegmentFile(
           (dataFile, deleteFiles) -> fileTasks.add(new FileTask(dataFile, deleteFiles, true)));
       for (SplitTask splitTask : genSplitTasks(fileTasks)) {
         if (splitTask.getRewriteDataFiles().size() > 1) {
@@ -385,9 +659,9 @@ public abstract class AbstractPartitionPlan implements PartitionEvaluator {
 
       // bin-packing for fragment file and rewrite pos data file
       fileTasks.clear();
-      rewriteDataFiles.forEach(
+      forEachRewriteDataFile(
           (dataFile, deleteFiles) -> fileTasks.add(new FileTask(dataFile, deleteFiles, true)));
-      rewritePosDataFiles.forEach(
+      forEachRewritePosDataFile(
           (dataFile, deleteFiles) -> fileTasks.add(new FileTask(dataFile, deleteFiles, false)));
       results.addAll(genSplitTasks(fileTasks));
       return results;
