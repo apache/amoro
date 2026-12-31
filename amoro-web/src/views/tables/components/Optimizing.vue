@@ -305,7 +305,8 @@ onMounted(() => {
         </template>
         <template #bodyCell="{ record, column }">
           <template v-if="column.dataIndex === 'processId'">
-            <a-button type="link" @click="toggleBreadcrumb(record.processId, record.status)">
+            <span v-if="record.summaryOnly">{{ record.processId }}</span>
+            <a-button v-else type="link" @click="toggleBreadcrumb(record.processId, record.status)">
               {{ record.processId }}
             </a-button>
           </template>
@@ -353,7 +354,8 @@ onMounted(() => {
           </a-breadcrumb>
         </a-col>
         <a-col :span="6">
-          <a-button v-if="writable"
+          <a-button
+            v-if="writable"
             v-model:disabled="cancelDisabled" type="primary" class="g-mb-16" style="float: right"
             @click="cancel"
           >

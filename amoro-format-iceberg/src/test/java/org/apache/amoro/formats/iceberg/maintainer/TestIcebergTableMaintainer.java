@@ -72,10 +72,15 @@ import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.ContentFileUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -84,6 +89,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 class TestIcebergTableMaintainer {
 
@@ -286,14 +292,89 @@ class TestIcebergTableMaintainer {
     assertEquals(Collections.singletonList(3), readIds(baseIceberg));
   }
 
+  @ParameterizedTest
+  @MethodSource("timestampExpirationCases")
+  void testTimestampExpirationPreservesMicrosecondBoundary(
+      long cutoffMillis,
+      int upperBoundOffsetMicros,
+      DataExpirationConfig.ExpireLevel level,
+      boolean withZone)
+      throws IOException {
+    Schema schema =
+        new Schema(
+            Types.NestedField.required(1, "id", Types.IntegerType.get()),
+            Types.NestedField.required(
+                2,
+                "ts",
+                withZone ? Types.TimestampType.withZone() : Types.TimestampType.withoutZone()));
+    Table table = createTable(schema);
+    // The older row ensures the file overlaps the scan predicate even if its upper bound is newer.
+    appendDataFile(
+        table,
+        timestampRecord(schema, 1, cutoffMillis * 1000 - 1000, withZone),
+        timestampRecord(schema, 2, cutoffMillis * 1000 + upperBoundOffsetMicros, withZone));
+    DataExpirationConfig config =
+        new DataExpirationConfig()
+            .setExpirationField("ts")
+            .setExpirationLevel(level)
+            .setRetentionTime(86400000L)
+            .setDateTimePattern("yyyy-MM-dd");
+    new IcebergTableMaintainer(
+            table,
+            TableIdentifier.of("test_catalog", "test_database", "test_table"),
+            mock(TableMaintainerContext.class))
+        .expireDataFrom(config, Instant.ofEpochMilli(cutoffMillis + config.getRetentionTime()));
+    table.refresh();
+
+    assertEquals(
+        upperBoundOffsetMicros <= 0 ? Collections.emptyList() : Arrays.asList(1, 2),
+        readIds(table));
+  }
+
+  private static Stream<Arguments> timestampExpirationCases() {
+    List<Arguments> cases = new ArrayList<>();
+    for (long cutoffMillis : new long[] {-1000L, 1641121200000L}) {
+      for (int upperBoundOffsetMicros : new int[] {-1, 0, 1, 999, 1000}) {
+        for (DataExpirationConfig.ExpireLevel level : DataExpirationConfig.ExpireLevel.values()) {
+          for (boolean withZone : new boolean[] {false, true}) {
+            cases.add(Arguments.of(cutoffMillis, upperBoundOffsetMicros, level, withZone));
+          }
+        }
+      }
+    }
+    return cases.stream();
+  }
+
+  private static Record timestampRecord(Schema schema, int id, long micros, boolean withZone) {
+    Instant instant =
+        Instant.ofEpochSecond(
+            Math.floorDiv(micros, 1000000), Math.floorMod(micros, 1000000) * 1000);
+    Record record = GenericRecord.create(schema);
+    record.setField("id", id);
+    record.setField(
+        "ts",
+        withZone
+            ? instant.atOffset(ZoneOffset.UTC)
+            : LocalDateTime.ofInstant(instant, ZoneOffset.UTC));
+    return record;
+  }
+
   private Table createTable() {
-    return createTable("table");
+    return createTable(SCHEMA);
   }
 
   private Table createTable(String name) {
+    return createTable(SCHEMA, name);
+  }
+
+  private Table createTable(Schema schema) {
+    return createTable(schema, "table");
+  }
+
+  private Table createTable(Schema schema, String name) {
     return new HadoopTables(new Configuration())
         .create(
-            SCHEMA,
+            schema,
             PartitionSpec.unpartitioned(),
             Collections.singletonMap(TableProperties.FORMAT_VERSION, "2"),
             tempDir.resolve(name).toString());
@@ -323,7 +404,7 @@ class TestIcebergTableMaintainer {
 
   private static DataFile writeDataFile(Table table, Record... records) throws IOException {
     DataWriter<Record> writer =
-        new GenericAppenderFactory(SCHEMA)
+        new GenericAppenderFactory(table.schema())
             .newDataWriter(newOutputFile(table), FileFormat.PARQUET, null);
     try (DataWriter<Record> closeable = writer) {
       closeable.write(Arrays.asList(records));

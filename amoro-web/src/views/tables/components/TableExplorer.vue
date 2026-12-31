@@ -601,7 +601,6 @@ onBeforeMount(async () => {
         <span>No results..</span>
       </div>
     </div>
-
   </div>
 </template>
 

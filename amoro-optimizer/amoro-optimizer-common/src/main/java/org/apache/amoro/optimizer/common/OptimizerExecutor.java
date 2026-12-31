@@ -359,8 +359,7 @@ public class OptimizerExecutor extends AbstractOptimizerOperator {
       System.setProperty(DeleteCache.DELETE_CACHE_MAX_ENTRY_SIZE, config.getCacheMaxEntrySize());
     }
     if (!config.getCacheMaxTotalSize().equals(DeleteCache.DELETE_CACHE_MAX_TOTAL_SIZE_DEFAULT)) {
-      System.setProperty(
-          DeleteCache.DELETE_CACHE_MAX_TOTAL_SIZE_DEFAULT, config.getCacheMaxTotalSize());
+      System.setProperty(DeleteCache.DELETE_CACHE_MAX_TOTAL_SIZE, config.getCacheMaxTotalSize());
     }
     if (!config.getCacheTimeout().equals(DeleteCache.DELETE_CACHE_TIMEOUT)) {
       System.setProperty(DeleteCache.DELETE_CACHE_TIMEOUT, config.getCacheTimeout());

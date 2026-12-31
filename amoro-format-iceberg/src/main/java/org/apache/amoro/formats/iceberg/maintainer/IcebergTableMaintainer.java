@@ -90,6 +90,8 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoField;
+import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -1170,8 +1172,10 @@ public class IcebergTableMaintainer implements TableMaintainer {
     Object upperBound = Conversions.fromByteBuffer(type, upperBounds.get(field.fieldId()));
     if (upperBound instanceof Long) {
       if (type.typeId() == Type.TypeID.TIMESTAMP) {
-        // nanosecond -> millisecond
-        literal = Literal.of((Long) upperBound / 1000);
+        // Round microseconds up to milliseconds so a file newer than the cutoff is retained.
+        long micros = (Long) upperBound;
+        literal =
+            Literal.of(Math.floorDiv(micros, 1000) + (Math.floorMod(micros, 1000) == 0 ? 0 : 1));
       } else {
         if (numberDateFormatter.equals(EXPIRE_TIMESTAMP_MS)) {
           literal = Literal.of((Long) upperBound);
@@ -1181,13 +1185,15 @@ public class IcebergTableMaintainer implements TableMaintainer {
         }
       }
     } else if (type.typeId() == Type.TypeID.STRING) {
+      // Keep the time of day when the pattern has one, so that the upper bound is not moved back
+      // to the start of its day and compared as older than it is.
+      TemporalAccessor parsed = formatter.parse(upperBound.toString());
+      LocalDateTime upperBoundDateTime =
+          parsed.isSupported(ChronoField.HOUR_OF_DAY)
+              ? LocalDateTime.from(parsed)
+              : LocalDate.from(parsed).atStartOfDay();
       literal =
-          Literal.of(
-              LocalDate.parse(upperBound.toString(), formatter)
-                  .atStartOfDay()
-                  .atZone(getDefaultZoneId(field))
-                  .toInstant()
-                  .toEpochMilli());
+          Literal.of(upperBoundDateTime.atZone(getDefaultZoneId(field)).toInstant().toEpochMilli());
     } else if (type.typeId() == Type.TypeID.DATE) {
       if (upperBound instanceof Integer) {
         literal = Literal.of(((Integer) upperBound).longValue() * 24 * 60 * 60 * 1000);

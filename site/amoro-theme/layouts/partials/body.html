@@ -27,7 +27,7 @@
         {{ end }}
     {{ end }}
 {{ end }}
-<body dir="{{ .Site.Language.LanguageDirection | default " ltr" }}">
+<body dir="{{ .Site.Language.Direction | default " ltr" }}">
     <section>
         <div class="grid-container {{ if and (not .Params.disableSidebar) (not .Params.disableToc) }}leftnav-and-toc{{ else if not .Params.disableSidebar }}left-nav-only{{ else if not .Params.disableToc }}toc-only{{ else }}content-only{{ end }}">
             {{ if not .Params.disableSidebar }}
