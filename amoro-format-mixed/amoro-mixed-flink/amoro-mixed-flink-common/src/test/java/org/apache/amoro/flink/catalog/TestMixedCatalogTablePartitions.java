@@ -48,6 +48,7 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
 
@@ -105,7 +106,7 @@ public class TestMixedCatalogTablePartitions extends FlinkTestBase {
         new CatalogPartitionSpec(ImmutableMap.of("dt", "2023-10-02"));
     expected.add(partitionSpec1);
     expected.add(partitionSpec2);
-    Assert.assertEquals("Should produce the expected catalog partition specs.", list, expected);
+    assertSamePartitions(expected, list);
   }
 
   @Test
@@ -149,8 +150,7 @@ public class TestMixedCatalogTablePartitions extends FlinkTestBase {
         new CatalogPartitionSpec(ImmutableMap.of("dt", "2023-10-02"));
     expected.add(partitionSpec1);
     expected.add(partitionSpec2);
-    Assert.assertEquals(
-        "Should produce the expected catalog partition specs.", partitionList, expected);
+    assertSamePartitions(expected, partitionList);
   }
 
   @Test
@@ -203,7 +203,7 @@ public class TestMixedCatalogTablePartitions extends FlinkTestBase {
         new CatalogPartitionSpec(ImmutableMap.of("dt", "2023-10-01", "name", "mark"));
     expected.add(partitionSpec1);
     expected.add(partitionSpec2);
-    Assert.assertEquals("Should produce the expected catalog partition specs.", list, expected);
+    assertSamePartitions(expected, list);
 
     List<CatalogPartitionSpec> listCatalogPartitionSpec =
         mixedCatalog.listPartitions(
@@ -219,5 +219,19 @@ public class TestMixedCatalogTablePartitions extends FlinkTestBase {
     } catch (Exception e) {
       Assert.assertTrue(e instanceof PartitionSpecInvalidException);
     }
+  }
+
+  /**
+   * listPartitions() and listPartitionsByFilter() collect the partition specs in a HashSet, so the
+   * order of the returned list is not defined; compare the specs without depending on it.
+   */
+  private static void assertSamePartitions(
+      List<CatalogPartitionSpec> expected, List<CatalogPartitionSpec> actual) {
+    Assert.assertEquals(
+        "Should produce the expected catalog partition specs.", expected.size(), actual.size());
+    Assert.assertEquals(
+        "Should produce the expected catalog partition specs.",
+        new HashSet<>(expected),
+        new HashSet<>(actual));
   }
 }
