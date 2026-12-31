@@ -87,6 +87,10 @@ public class TableProperties {
   public static final String SELF_OPTIMIZING_GROUP = "self-optimizing.group";
   public static final String SELF_OPTIMIZING_GROUP_DEFAULT = "default";
 
+  public static final String SELF_OPTIMIZING_DISABLED_TIME_WINDOW =
+      "self-optimizing.disabled-time-window";
+  public static final String SELF_OPTIMIZING_DISABLED_TIME_WINDOW_DEFAULT = "";
+
   public static final String SELF_OPTIMIZING_QUOTA = "self-optimizing.quota";
   public static final double SELF_OPTIMIZING_QUOTA_DEFAULT = 0.5;
 

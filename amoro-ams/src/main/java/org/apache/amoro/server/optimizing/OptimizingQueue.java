@@ -144,6 +144,14 @@ public class OptimizingQueue extends PersistentBase {
         return;
       }
 
+      // Close any process recovered for a table currently inside its disabled time window.
+      // Register the table with the scheduler so scheduling resumes after the window ends.
+      if (tableRuntime.isOptimizingPausedByTimeWindow()) {
+        resetTableForRecovery(process, tableRuntime);
+        scheduler.addTable(tableRuntime);
+        return;
+      }
+
       if (process != null && tableRuntime.getFormat() == TableFormat.ICEBERG) {
         AmoroTable<?> table = null;
         try {

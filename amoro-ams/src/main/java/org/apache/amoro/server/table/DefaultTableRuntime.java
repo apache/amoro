@@ -226,6 +226,14 @@ public class DefaultTableRuntime extends AbstractTableRuntime {
     return optimizingProcess;
   }
 
+  /** Closes the optimizing process of this table, if any. */
+  public void closeRunningProcess() {
+    OptimizingProcess process = getOptimizingProcess();
+    if (process != null) {
+      process.close(false);
+    }
+  }
+
   public void addTaskQuota(TaskRuntime.TaskQuota taskQuota) {
     doAsIgnoreError(OptimizingProcessMapper.class, mapper -> mapper.insertTaskQuota(taskQuota));
     taskQuotas.add(taskQuota);
@@ -266,6 +274,13 @@ public class DefaultTableRuntime extends AbstractTableRuntime {
 
   public boolean isAllowPartialCommit() {
     return getOptimizingConfig().isAllowPartialCommit();
+  }
+
+  /** Returns whether optimizing is paused by a disabled time window. */
+  public boolean isOptimizingPausedByTimeWindow() {
+    OptimizingConfig optimizingConfig = getOptimizingConfig();
+    return optimizingConfig.isEnabled()
+        && optimizingConfig.isInDisabledTimeWindow(System.currentTimeMillis());
   }
 
   public void setPendingInput(AbstractOptimizingEvaluator.PendingInput pendingInput) {

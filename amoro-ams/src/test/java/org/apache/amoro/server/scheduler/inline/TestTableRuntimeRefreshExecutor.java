@@ -28,11 +28,16 @@ import org.apache.amoro.hive.catalog.HiveCatalogTestHelper;
 import org.apache.amoro.hive.catalog.HiveTableTestHelper;
 import org.apache.amoro.server.table.AMSTableTestBase;
 import org.apache.amoro.server.table.DefaultTableRuntime;
+import org.apache.amoro.table.TableProperties;
 import org.apache.amoro.table.TableRuntimeStore;
 import org.junit.Assert;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
+
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.util.Map;
 
 @RunWith(Parameterized.class)
 public class TestTableRuntimeRefreshExecutor extends AMSTableTestBase {
@@ -208,6 +213,50 @@ public class TestTableRuntimeRefreshExecutor extends AMSTableTestBase {
     tableRuntime.setLatestRefreshInterval(INTERVAL + 1000);
     nextExecutingTime = executor.getNextExecutingTime(tableRuntime);
     Assert.assertEquals(expectedFallbackInterval, nextExecutingTime);
+
+    dropTable();
+    dropDatabase();
+  }
+
+  /** Checks that adaptive refresh interval stays unchanged across a disabled time window. */
+  @Test
+  public void testDisabledTimeWindowSkipsRefreshEvaluation() {
+    createDatabase();
+    createTable();
+
+    DefaultTableRuntime tableRuntime =
+        (DefaultTableRuntime) tableService().getRuntime(serverTableIdentifier().getId());
+    updateTableProperties(
+        tableRuntime,
+        Map.of(
+            TableProperties.SELF_OPTIMIZING_REFRESH_TABLE_ADAPTIVE_MAX_INTERVAL_MS,
+            String.valueOf(MAX_INTERVAL),
+            TableProperties.SELF_OPTIMIZING_REFRESH_TABLE_ADAPTIVE_INCREASE_STEP_MS,
+            String.valueOf(STEP)));
+    tableRuntime.optimizingNotNecessary();
+
+    TableRuntimeRefreshExecutor executor =
+        new TableRuntimeRefreshExecutor(tableService(), 1, INTERVAL, MAX_PENDING_PARTITIONS);
+
+    tableRuntime.setLatestRefreshInterval(INTERVAL);
+    executor.execute(tableRuntime);
+    Assert.assertFalse(tableRuntime.isOptimizingPausedByTimeWindow());
+    long intervalBeforeWindow = tableRuntime.getLatestRefreshInterval();
+    Assert.assertEquals(INTERVAL + STEP, intervalBeforeWindow);
+
+    disableOptimizingInTimeWindow(tableRuntime);
+    executor.execute(tableRuntime);
+    executor.execute(tableRuntime);
+    Assert.assertTrue(tableRuntime.isOptimizingPausedByTimeWindow());
+    Assert.assertEquals(intervalBeforeWindow, tableRuntime.getLatestRefreshInterval());
+
+    LocalTime now = LocalTime.now(ZoneId.systemDefault());
+    setDisabledTimeWindow(tableRuntime, timeWindow(now.minusHours(2), now.minusHours(1)));
+    Assert.assertFalse(tableRuntime.isOptimizingPausedByTimeWindow());
+    Assert.assertEquals(intervalBeforeWindow, tableRuntime.getLatestRefreshInterval());
+
+    executor.execute(tableRuntime);
+    Assert.assertEquals(intervalBeforeWindow + STEP, tableRuntime.getLatestRefreshInterval());
 
     dropTable();
     dropDatabase();

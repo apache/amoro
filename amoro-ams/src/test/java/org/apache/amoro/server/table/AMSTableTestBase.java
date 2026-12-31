@@ -37,10 +37,12 @@ import org.apache.amoro.server.AMSServiceTestBase;
 import org.apache.amoro.server.catalog.InternalCatalog;
 import org.apache.amoro.shade.guava32.com.google.common.collect.Maps;
 import org.apache.amoro.table.MixedTable;
+import org.apache.amoro.table.TableProperties;
 import org.apache.amoro.utils.CatalogUtil;
 import org.apache.amoro.utils.ConvertStructUtil;
 import org.apache.hadoop.hive.metastore.api.AlreadyExistsException;
 import org.apache.hadoop.hive.metastore.api.Database;
+import org.apache.iceberg.UpdateProperties;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.thrift.TException;
 import org.junit.After;
@@ -51,9 +53,16 @@ import org.junit.Rule;
 import org.junit.rules.TemporaryFolder;
 
 import java.io.IOException;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 public class AMSTableTestBase extends AMSServiceTestBase {
+  private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm");
+
   @ClassRule public static TestHMS TEST_HMS = new TestHMS();
 
   @Rule public TemporaryFolder temp = new TemporaryFolder();
@@ -307,5 +316,34 @@ public class AMSTableTestBase extends AMSServiceTestBase {
 
   protected void exploreTableRuntimes() {
     tableService().exploreTableRuntimes();
+  }
+
+  /** Formats start and end local times as a disabled time window value. */
+  protected static String timeWindow(LocalTime start, LocalTime end) {
+    return start.format(TIME_FORMATTER) + "-" + end.format(TIME_FORMATTER);
+  }
+
+  /** Sets a disabled time window around the current time for the test table. */
+  protected void disableOptimizingInTimeWindow(DefaultTableRuntime tableRuntime) {
+    LocalTime now = LocalTime.now(ZoneId.systemDefault());
+    setDisabledTimeWindow(tableRuntime, timeWindow(now.minusMinutes(1), now.plusMinutes(2)));
+  }
+
+  /** Sets the disabled time window for the test table. */
+  protected void setDisabledTimeWindow(DefaultTableRuntime tableRuntime, String window) {
+    updateTableProperties(
+        tableRuntime,
+        Collections.singletonMap(TableProperties.SELF_OPTIMIZING_DISABLED_TIME_WINDOW, window));
+  }
+
+  /** Updates table properties and refreshes the runtime for the test table. */
+  protected void updateTableProperties(
+      DefaultTableRuntime tableRuntime, Map<String, String> properties) {
+    MixedTable mixedTable =
+        (MixedTable) tableService().loadTable(serverTableIdentifier()).originalTable();
+    UpdateProperties update = mixedTable.updateProperties();
+    properties.forEach(update::set);
+    update.commit();
+    tableRuntime.refresh(tableService().loadTable(serverTableIdentifier()));
   }
 }

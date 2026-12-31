@@ -252,6 +252,11 @@ public class TableConfigurations {
                 properties,
                 TableProperties.SELF_OPTIMIZING_GROUP,
                 TableProperties.SELF_OPTIMIZING_GROUP_DEFAULT))
+        .setDisabledTimeWindow(
+            CompatiblePropertyUtil.propertyAsString(
+                properties,
+                TableProperties.SELF_OPTIMIZING_DISABLED_TIME_WINDOW,
+                TableProperties.SELF_OPTIMIZING_DISABLED_TIME_WINDOW_DEFAULT))
         .setFragmentRatio(
             CompatiblePropertyUtil.propertyAsInt(
                 properties,
