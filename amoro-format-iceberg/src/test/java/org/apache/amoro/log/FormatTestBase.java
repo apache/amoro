@@ -33,6 +33,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 public class FormatTestBase {
   final LogData.FieldGetterFactory<UserPojo> fieldGetterFactory =
@@ -444,7 +445,12 @@ public class FormatTestBase {
 
     @Override
     public String toString() {
-      return "GenericMapData = " + (map.toString());
+      // sort the entries: the test compares toString() output and the map may be a HashMap
+      return "GenericMapData = "
+          + map.entrySet().stream()
+              .map(e -> e.getKey() + "=" + e.getValue())
+              .sorted()
+              .collect(Collectors.joining(", ", "{", "}"));
     }
   }
 
