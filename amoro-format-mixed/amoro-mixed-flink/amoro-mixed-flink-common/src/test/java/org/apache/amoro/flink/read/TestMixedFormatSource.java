@@ -43,12 +43,12 @@ import org.apache.amoro.table.TableIdentifier;
 import org.apache.amoro.table.UnkeyedTable;
 import org.apache.amoro.utils.TableFileUtil;
 import org.apache.flink.api.common.JobID;
-import org.apache.flink.api.common.JobStatus;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
 import org.apache.flink.api.common.restartstrategy.RestartStrategies;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.core.execution.JobClient;
+import org.apache.flink.core.execution.SavepointFormatType;
 import org.apache.flink.runtime.highavailability.nonha.embedded.HaLeadershipControl;
 import org.apache.flink.runtime.minicluster.MiniCluster;
 import org.apache.flink.runtime.minicluster.RpcServiceSharing;
@@ -86,6 +86,7 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -95,6 +96,7 @@ import java.time.Duration;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
@@ -108,6 +110,8 @@ public class TestMixedFormatSource extends TestRowDataReaderFunction implements 
   private static final Logger LOG = LoggerFactory.getLogger(TestMixedFormatSource.class);
   private static final long serialVersionUID = 7418812854449034756L;
   private static final int PARALLELISM = 1;
+
+  @Rule public final TemporaryFolder savepointFolder = new TemporaryFolder();
 
   @Rule
   public final MiniClusterWithClientResource miniClusterResource =
@@ -460,9 +464,18 @@ public class TestMixedFormatSource extends TestRowDataReaderFunction implements 
     AppendFiles changeAppend = table.changeTable().newAppend();
     changeAppend.commit();
 
-    final long timeWait = (monitorInterval.toMillis() * 2);
-    LOG.info("try sleep {}, wait snapshot expired and scan the empty snapshot.", timeWait);
-    Thread.sleep(timeWait);
+    // Wait until the enumerator has planned past the snapshots expired below; planning from an
+    // expired snapshot fails. Reading a record committed after them means it has.
+    List<RowData> marker =
+        Collections.singletonList(
+            GenericRowData.ofKind(
+                RowKind.INSERT,
+                5,
+                StringData.fromString("marker"),
+                LDT.toEpochSecond(ZoneOffset.UTC),
+                TimestampData.fromLocalDateTime(LDT)));
+    writeUpdate(marker, table);
+    Assert.assertEquals(marker, collectRecordsFromUnboundedStream(clientAndIterator, 1));
 
     expireSnapshots(table.changeTable(), System.currentTimeMillis(), new HashSet<>());
 
@@ -591,16 +604,12 @@ public class TestMixedFormatSource extends TestRowDataReaderFunction implements 
 
     JobClient jobClient = clientAndIterator.client;
 
-    while (true) {
-      if (JobStatus.RUNNING == jobClient.getJobStatus().get()) {
-        Thread.sleep(500);
-        LOG.info(
-            "begin write update_before update_after data and commit new snapshot to change table.");
-        writeUpdate();
-        break;
-      }
-      Thread.sleep(100);
-    }
+    // In latest mode the enumerator records its start position in start(), and only data committed
+    // after that is read; the job can be RUNNING before start() has run.
+    waitUntilEnumeratorStarted(jobClient);
+    LOG.info(
+        "begin write update_before update_after data and commit new snapshot to change table.");
+    writeUpdate();
 
     List<RowData> actualResult =
         collectRecordsFromUnboundedStream(clientAndIterator, excepts2().length);
@@ -865,6 +874,27 @@ public class TestMixedFormatSource extends TestRowDataReaderFunction implements 
     rowData.setField(2, row.getLong(2));
     rowData.setField(3, row.getTimestamp(3, 6));
     return rowData;
+  }
+
+  /**
+   * Waits until the source enumerator has started. A source coordinator handles a checkpoint only
+   * after the enumerator's start() has returned, so a completed savepoint means it has.
+   */
+  private void waitUntilEnumeratorStarted(JobClient jobClient) throws Exception {
+    String savepointDir = savepointFolder.newFolder().toURI().toString();
+    long deadline = System.currentTimeMillis() + 60_000;
+    while (true) {
+      try {
+        jobClient.triggerSavepoint(savepointDir, SavepointFormatType.DEFAULT).get();
+        return;
+      } catch (ExecutionException e) {
+        // The tasks may still be deploying.
+        if (System.currentTimeMillis() > deadline) {
+          throw e;
+        }
+        Thread.sleep(100);
+      }
+    }
   }
 
   private static void expireSnapshots(
