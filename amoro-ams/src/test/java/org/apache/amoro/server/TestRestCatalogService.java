@@ -21,6 +21,7 @@ package org.apache.amoro.server;
 import org.apache.amoro.exception.AlreadyExistsException;
 import org.apache.amoro.exception.ForbiddenException;
 import org.apache.iceberg.exceptions.BadRequestException;
+import org.apache.iceberg.exceptions.NamespaceNotEmptyException;
 import org.apache.iceberg.exceptions.UnprocessableEntityException;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -49,6 +50,10 @@ public class TestRestCatalogService {
         RestCatalogService.IcebergRestErrorCode.Conflict,
         RestCatalogService.IcebergRestErrorCode.exceptionToCode(
             new AlreadyExistsException("table already exists")));
+    Assertions.assertEquals(
+        RestCatalogService.IcebergRestErrorCode.Conflict,
+        RestCatalogService.IcebergRestErrorCode.exceptionToCode(
+            new NamespaceNotEmptyException("namespace is not empty")));
     Assertions.assertEquals(
         RestCatalogService.IcebergRestErrorCode.Forbidden,
         RestCatalogService.IcebergRestErrorCode.exceptionToCode(

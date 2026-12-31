@@ -45,6 +45,7 @@ import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.data.IdentityPartitionConverters;
 import org.apache.iceberg.data.Record;
+import org.apache.iceberg.exceptions.NamespaceNotEmptyException;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.io.WriteResult;
 import org.apache.iceberg.rest.RESTCatalog;
@@ -333,6 +334,15 @@ public class TestInternalIcebergCatalogService extends RestCatalogServiceTestBas
       Assertions.assertTrue(nsCatalog.tableExists(identifier));
       nsCatalog.dropTable(identifier);
       Assertions.assertFalse(nsCatalog.tableExists(identifier));
+    }
+
+    @Test
+    public void testDropNonEmptyNamespace() {
+      nsCatalog.createTable(identifier, schema);
+
+      Assertions.assertThrows(NamespaceNotEmptyException.class, () -> nsCatalog.dropNamespace(ns));
+      Assertions.assertTrue(nsCatalog.namespaceExists(ns));
+      Assertions.assertTrue(nsCatalog.tableExists(identifier));
     }
 
     @Test
