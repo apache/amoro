@@ -68,8 +68,11 @@ public class TableRuntimeRefreshExecutor extends PeriodicTableScheduler {
       }
     }
 
-    return Math.min(
-        defaultTableRuntime.getOptimizingConfig().getMinorLeastInterval() * 4L / 5, interval);
+    // A negative minor trigger interval turns the time-based minor trigger off, and 0 or 1 ms
+    // rounds down to 0. Neither gives a delay: the refresh would run again at once, in a loop.
+    long minorBasedInterval =
+        defaultTableRuntime.getOptimizingConfig().getMinorLeastInterval() * 4L / 5;
+    return minorBasedInterval > 0 ? Math.min(minorBasedInterval, interval) : interval;
   }
 
   private boolean tryEvaluatingPendingInput(DefaultTableRuntime tableRuntime, MixedTable table) {
