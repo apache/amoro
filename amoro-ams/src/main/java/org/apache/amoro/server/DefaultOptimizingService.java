@@ -90,6 +90,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -105,6 +106,7 @@ public class DefaultOptimizingService extends StatedPersistentBase
     implements OptimizingService.Iface, QuotaProvider {
 
   private static final Logger LOG = LoggerFactory.getLogger(DefaultOptimizingService.class);
+  private static final Pattern YARN_APPLICATION_ID = Pattern.compile("application_[0-9]+_[0-9]+");
 
   private final long groupMinParallelismCheckInterval;
   private final int groupMaxKeepingAttempts;
@@ -247,6 +249,20 @@ public class DefaultOptimizingService extends StatedPersistentBase
                     mapper -> mapper.selectResourceGroupNameForUpdate(optimizer.getGroupName()));
             if (groupName == null) {
               throw new ObjectNotExistsException("Optimizer group " + optimizer.getGroupName());
+            }
+            String resourceId = optimizer.getResourceId();
+            String jobId = optimizer.getProperties().get(Resource.PROPERTY_JOB_ID);
+            if (resourceId != null
+                && jobId != null
+                && YARN_APPLICATION_ID.matcher(jobId).matches()) {
+              // Spark YARN registers its application ID as the job ID. Serialize this check
+              // with manual deletion of an unregistered submission using the same group lock.
+              Resource resource =
+                  getAs(ResourceMapper.class, mapper -> mapper.selectResource(resourceId));
+              if (resource == null || !groupName.equals(resource.getGroupName())) {
+                // The launcher may still be persisting the resource. The optimizer can retry.
+                throw new ObjectNotExistsException("Spark YARN optimizer resource " + resourceId);
+              }
             }
             doAs(OptimizerMapper.class, mapper -> mapper.insertOptimizer(optimizer));
           });
@@ -426,9 +442,8 @@ public class DefaultOptimizingService extends StatedPersistentBase
     try {
       Resource resource = optimizerManager.getResource(optimizer.getResourceId());
       if (resource != null) {
-        resource.getProperties().putAll(optimizer.getProperties());
         ((AbstractOptimizerContainer) Containers.get(resource.getContainerName()))
-            .releaseResource(resource);
+            .releaseOptimizer(resource, optimizer.getProperties());
         optimizerManager.deleteResource(optimizer.getResourceId());
       } else {
         ((AbstractOptimizerContainer) Containers.get(optimizer.getContainerName()))

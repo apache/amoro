@@ -265,15 +265,24 @@ paths:
         required: true
         schema:
           type: string
-        description: The job ID of the optimizer
+        description: The AMS resource ID shown as the optimizer ID, not the engine job ID.
     delete:
       tags:
         - Optimize
       summary: Release optimizer
-      description: Release an optimizer by job ID
+      description: >-
+        Release an AMS-managed optimizer. For dedicated YARN applications, AMS
+        confirms termination before returning success. A Spark YARN optimizer
+        without a registration can be released using its verified submission.
       responses:
         '200':
           description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Response'
+        '500':
+          description: Release failed or termination could not be confirmed
           content:
             application/json:
               schema:

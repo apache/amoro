@@ -32,8 +32,9 @@ import org.apache.amoro.utils.CatalogUtil;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
-import java.io.File;
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -41,12 +42,18 @@ import java.util.Map;
 public class TestHiveCatalog {
 
   private static final String CATALOG_NAME = "hive_catalog";
+  // A fresh warehouse per class run: the metastore's embedded Derby database is never shut down, so
+  // reusing
+  // (and deleting) one fixed directory breaks a second run in the same JVM ("Container ... not
+  // found").
+  @TempDir static Path warehouse;
+
   private static HMSMockServer hms;
   private static HiveCatalog catalog;
 
   @BeforeAll
   static void startMetastore() {
-    hms = new HMSMockServer(new File("target/hive_warehouse_format_hive"));
+    hms = new HMSMockServer(warehouse.toFile());
     hms.start();
 
     CatalogMeta metadata =
