@@ -827,6 +827,11 @@ modified through <a href="../using-tables/#modify-table">Alter Table</a> operati
 					<td>8388608(8MB)</td>
 					<td>The minimum average row-group size (in bytes) of input files for parquet row-group merge. If the average row-group size across all input files is below this threshold, it will fall back to row-level rewrite.</td>
 			</tr>
+			<tr>
+					<td>self-optimizing.roaring-bitmap-in-planning.enabled</td>
+					<td>false</td>
+					<td>Whether to index delete files with RoaringBitmap instead of storing explicit delete-file lists during self-optimizing planning, reducing planning memory for tables with massive delete files. Files referencing few delete files keep the lighter list form. Recommended for frequently updated tables, and can be turned off after the accumulated delete files are cleaned up by one optimization.</td>
+			</tr>
 	</tbody>
 </table>
 <p>The filter can also use time functions. It selects whole partitions, so put the condition on a partition column and leave out the partitions still being written:</p>
