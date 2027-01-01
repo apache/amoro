@@ -71,6 +71,10 @@
                                     <file>${project.basedir}/../../../../licenses-binary/LICENSE.BSD-3-Clause.threeten-extra</file>
                                 </transformer>
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.IncludeResourceTransformer">
+                                    <resource>META-INF/licenses/LICENSE.jts</resource>
+                                    <file>${project.basedir}/../../../../licenses-binary/LICENSE.jts</file>
+                                </transformer>
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.IncludeResourceTransformer">
                                     <resource>META-INF/README-LICENSES</resource>
                                     <file>${project.basedir}/../../../../licenses/maven/README-runtime</file>
                                 </transformer>
@@ -120,6 +124,7 @@
                                     <include>org.apache.thrift:libthrift</include>
                                     <include>org.apache.avro:avro</include>
                                     <include>org.apache.parquet:parquet-avro</include>
+                                    <include>org.locationtech.jts:jts-core</include>
                                     <include>org.apache.commons:commons-pool2</include>
                                     <include>org.apache.commons:commons-lang3</include>
                                     <include>org.apache.commons:commons-collections</include>
@@ -144,6 +149,13 @@
                                     <artifact>*</artifact>
                                     <excludes>
                                         <exclude>org/apache/iceberg/spark/extensions/**</exclude>
+                                    </excludes>
+                                </filter>
+                                <!-- Unused here, and they hide the same classes of iceberg-spark-runtime on the classpath -->
+                                <filter combine.children="append">
+                                    <artifact>org.apache.iceberg:iceberg-spark-extensions-3.5_${scala.binary.version}</artifact>
+                                    <excludes>
+                                        <exclude>org/apache/spark/sql/catalyst/**/*RowLineage*</exclude>
                                     </excludes>
                                 </filter>
                                 <filter combine.children="append">
@@ -215,6 +227,10 @@
                                 <relocation>
                                     <pattern>org.apache.parquet.format</pattern>
                                     <shadedPattern>org.apache.amoro.shade.org.apache.parquet.format</shadedPattern>
+                                </relocation>
+                                <relocation>
+                                    <pattern>org.locationtech.jts</pattern>
+                                    <shadedPattern>org.apache.amoro.shade.org.locationtech.jts</shadedPattern>
                                 </relocation>
                                 <relocation>
                                     <pattern>shaded.parquet</pattern>
