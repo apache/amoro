@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -38,6 +39,9 @@ import org.apache.amoro.server.dashboard.response.OkResponse;
 import org.apache.amoro.table.TableIdentifier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 
 import java.util.Arrays;
@@ -45,6 +49,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 public class TestTableFilterController {
 
@@ -74,6 +79,34 @@ public class TestTableFilterController {
     controller.getTableFilterDatabaseList(ctx);
     assertEquals(Arrays.asList("db", "hidden_db"), result());
     verify(catalog, never()).listDatabases();
+  }
+
+  @ParameterizedTest
+  @MethodSource("databaseKeywordCases")
+  void testHiveDatabaseListChecksVisibilityOnlyForMatchingNames(
+      String keywords, List<String> expectedDatabases, List<String> checkedDatabases) {
+    metadata.setCatalogType(CatalogMetaProperties.CATALOG_TYPE_HIVE);
+    when(ctx.queryParam("keywords")).thenReturn(keywords);
+    when(catalog.listDatabases()).thenReturn(List.of("events", "finance", "events_archive"));
+    when(catalog.listTables("events")).thenReturn(List.of(table("events", "t1")));
+    when(catalog.listTables("events_archive")).thenThrow(new IllegalStateException("unavailable"));
+
+    controller.getDatabaseList(ctx);
+
+    assertEquals(expectedDatabases, result());
+    ArgumentCaptor<String> name = ArgumentCaptor.forClass(String.class);
+    verify(catalog, times(checkedDatabases.size())).listTables(name.capture());
+    assertEquals(checkedDatabases, name.getAllValues());
+  }
+
+  private static Stream<Arguments> databaseKeywordCases() {
+    List<String> visibleDatabases = List.of("events", "events_archive");
+    List<String> allDatabases = List.of("events", "finance", "events_archive");
+    return Stream.of(
+        Arguments.of("events", visibleDatabases, visibleDatabases),
+        Arguments.of("support", List.of(), List.of()),
+        Arguments.of(" ", visibleDatabases, allDatabases),
+        Arguments.of(null, visibleDatabases, allDatabases));
   }
 
   @Test
