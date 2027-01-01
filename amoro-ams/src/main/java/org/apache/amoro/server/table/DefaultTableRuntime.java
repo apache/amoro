@@ -424,28 +424,37 @@ public class DefaultTableRuntime extends AbstractTableRuntime {
     optimizingProcess = null;
   }
 
-  /**
-   * Resets the table to IDLE from any non-IDLE state. This is used both when planning determines
-   * that optimization is unnecessary (from PLANNING state) and during startup recovery to reset
-   * tables with unrecoverable processes (from any processing state).
-   */
+  /** Resets the table to IDLE and records its current snapshots as evaluated. */
   public void completeEmptyProcess() {
-    OptimizingStatus originalStatus = getOptimizingStatus();
-    if (originalStatus == OptimizingStatus.IDLE) {
+    resetOptimizing(true);
+  }
+
+  /**
+   * Resets the table to IDLE so the same snapshots can be evaluated once its group is available.
+   */
+  public void resetOptimizingForMissingGroup() {
+    resetOptimizing(false);
+  }
+
+  private void resetOptimizing(boolean markSnapshotsOptimized) {
+    if (getOptimizingStatus() == OptimizingStatus.IDLE) {
       return;
     }
-    store()
-        .begin()
-        .updateStatusCode(code -> OptimizingStatus.IDLE.getCode())
-        .updateState(
-            OPTIMIZING_STATE_KEY,
-            state -> {
-              state.setLastOptimizedSnapshotId(state.getCurrentSnapshotId());
-              state.setLastOptimizedChangeSnapshotId(state.getCurrentChangeSnapshotId());
-              return state;
-            })
-        .updateState(PENDING_INPUT_KEY, any -> new AbstractOptimizingEvaluator.PendingInput())
-        .commit();
+    TableRuntimeStore.TableRuntimeOperation operation =
+        store()
+            .begin()
+            .updateStatusCode(code -> OptimizingStatus.IDLE.getCode())
+            .updateState(PENDING_INPUT_KEY, any -> new AbstractOptimizingEvaluator.PendingInput());
+    if (markSnapshotsOptimized) {
+      operation.updateState(
+          OPTIMIZING_STATE_KEY,
+          state -> {
+            state.setLastOptimizedSnapshotId(state.getCurrentSnapshotId());
+            state.setLastOptimizedChangeSnapshotId(state.getCurrentChangeSnapshotId());
+            return state;
+          });
+    }
+    operation.commit();
     optimizingProcess = null;
   }
 
