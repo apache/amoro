@@ -26,6 +26,7 @@ import org.apache.amoro.TableFormat;
 import org.apache.amoro.catalog.BasicCatalogTestHelper;
 import org.apache.amoro.catalog.TableTestBase;
 import org.apache.amoro.shade.thrift.org.apache.thrift.TException;
+import org.apache.iceberg.Schema;
 import org.apache.iceberg.UpdateProperties;
 import org.apache.iceberg.UpdateSchema;
 import org.apache.iceberg.types.Types;
@@ -169,5 +170,62 @@ public class TestUpdateTable extends TableTestBase {
         "Should match base and change schema",
         getMixedTable().asKeyedTable().baseTable().schema().asStruct(),
         getMixedTable().asKeyedTable().changeTable().schema().asStruct());
+  }
+
+  @Test
+  public void testAddColumnWithoutDoc() {
+    getMixedTable().updateSchema().addColumn("c1", Types.StringType.get()).commit();
+
+    assertAddedField("c1", false);
+  }
+
+  @Test
+  public void testAddNestedColumnWithoutDoc() {
+    addStructColumn();
+    getMixedTable().updateSchema().addColumn("s", "c1", Types.StringType.get()).commit();
+
+    assertAddedField("s.c1", false);
+  }
+
+  @Test
+  public void testAddRequiredColumnWithoutDoc() {
+    getMixedTable()
+        .updateSchema()
+        .allowIncompatibleChanges()
+        .addRequiredColumn("c1", Types.StringType.get())
+        .commit();
+
+    assertAddedField("c1", true);
+  }
+
+  @Test
+  public void testAddRequiredNestedColumnWithoutDoc() {
+    addStructColumn();
+    getMixedTable()
+        .updateSchema()
+        .allowIncompatibleChanges()
+        .addRequiredColumn("s", "c1", Types.StringType.get())
+        .commit();
+
+    assertAddedField("s.c1", true);
+  }
+
+  private void addStructColumn() {
+    getMixedTable()
+        .updateSchema()
+        .addColumn(
+            "s", Types.StructType.of(optional(1, "c0", Types.IntegerType.get())), "struct column")
+        .commit();
+  }
+
+  private void assertAddedField(String name, boolean required) {
+    Schema baseSchema = getMixedTable().asKeyedTable().baseTable().schema();
+    Types.NestedField field = baseSchema.findField(name);
+    Assert.assertNotNull(field);
+    Assert.assertEquals(Types.StringType.get(), field.type());
+    Assert.assertEquals(required, field.isRequired());
+    Assert.assertNull(field.doc());
+    Assert.assertEquals(
+        baseSchema.asStruct(), getMixedTable().asKeyedTable().changeTable().schema().asStruct());
   }
 }
