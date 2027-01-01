@@ -47,6 +47,10 @@ import java.util.List;
 import java.util.Map;
 
 public interface OptimizingProcessMapper {
+  String TASK_META_COLUMNS =
+      "process_id, task_id, retry_num, table_id, partition_data, create_time, start_time, end_time, "
+          + "cost_time, status, fail_reason, optimizer_token, thread_id, metrics_summary, properties";
+
   @Insert(
       "INSERT INTO optimizing_process_state "
           + "(process_id, table_id, target_snapshot_id, target_change_snapshot_id, "
@@ -154,34 +158,53 @@ public interface OptimizingProcessMapper {
 
   @Select(
       "<script>"
-          + "SELECT process_id, task_id, retry_num, table_id, partition_data, create_time, start_time, end_time, "
-          + "cost_time, status, fail_reason, optimizer_token, thread_id, metrics_summary, properties FROM task_runtime "
+          + "SELECT "
+          + TASK_META_COLUMNS
+          + " FROM task_runtime "
           + "WHERE process_id IN"
           + "<foreach item='item' index='index' collection='processIds' open='(' separator=',' close=')'>"
           + "#{item}"
           + "</foreach>"
           + "</script>")
-  @Results({
-    @Result(property = "processId", column = "process_id"),
-    @Result(property = "taskId", column = "task_id"),
-    @Result(property = "retryNum", column = "retry_num"),
-    @Result(property = "tableId", column = "table_id"),
-    @Result(property = "partitionData", column = "partition_data"),
-    @Result(property = "createTime", column = "create_time", typeHandler = Long2TsConverter.class),
-    @Result(property = "startTime", column = "start_time", typeHandler = Long2TsConverter.class),
-    @Result(property = "endTime", column = "end_time", typeHandler = Long2TsConverter.class),
-    @Result(property = "costTime", column = "cost_time"),
-    @Result(property = "status", column = "status"),
-    @Result(property = "failReason", column = "fail_reason"),
-    @Result(property = "optimizerToken", column = "optimizer_token"),
-    @Result(property = "threadId", column = "thread_id"),
-    @Result(
-        property = "metricsSummary",
-        column = "metrics_summary",
-        typeHandler = JsonObjectConverter.class),
-    @Result(property = "properties", column = "properties", typeHandler = Map2StringConverter.class)
-  })
+  @Results(
+      id = "optimizingTaskMeta",
+      value = {
+        @Result(property = "processId", column = "process_id"),
+        @Result(property = "taskId", column = "task_id"),
+        @Result(property = "retryNum", column = "retry_num"),
+        @Result(property = "tableId", column = "table_id"),
+        @Result(property = "partitionData", column = "partition_data"),
+        @Result(
+            property = "createTime",
+            column = "create_time",
+            typeHandler = Long2TsConverter.class),
+        @Result(
+            property = "startTime",
+            column = "start_time",
+            typeHandler = Long2TsConverter.class),
+        @Result(property = "endTime", column = "end_time", typeHandler = Long2TsConverter.class),
+        @Result(property = "costTime", column = "cost_time"),
+        @Result(property = "status", column = "status"),
+        @Result(property = "failReason", column = "fail_reason"),
+        @Result(property = "optimizerToken", column = "optimizer_token"),
+        @Result(property = "threadId", column = "thread_id"),
+        @Result(
+            property = "metricsSummary",
+            column = "metrics_summary",
+            typeHandler = JsonObjectConverter.class),
+        @Result(
+            property = "properties",
+            column = "properties",
+            typeHandler = Map2StringConverter.class)
+      })
   List<OptimizingTaskMeta> selectOptimizeTaskMetas(@Param("processIds") List<Long> processIds);
+
+  @Select(
+      "SELECT "
+          + TASK_META_COLUMNS
+          + " FROM task_runtime WHERE process_id = #{processId} ORDER BY task_id")
+  @ResultMap("optimizingTaskMeta")
+  List<OptimizingTaskMeta> selectProcessTaskMetas(@Param("processId") long processId);
 
   @Update(
       "UPDATE task_runtime SET retry_num = #{taskRuntime.runTimes}, "

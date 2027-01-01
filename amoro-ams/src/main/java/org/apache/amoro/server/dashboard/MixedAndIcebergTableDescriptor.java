@@ -74,7 +74,6 @@ import org.apache.amoro.table.descriptor.TableSummary;
 import org.apache.amoro.table.descriptor.TagOrBranchInfo;
 import org.apache.amoro.utils.MixedDataFiles;
 import org.apache.amoro.utils.MixedTableUtil;
-import org.apache.commons.collections.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.tuple.Pair;
 import org.apache.iceberg.ContentFile;
@@ -806,9 +805,22 @@ public class MixedAndIcebergTableDescriptor extends PersistentBase
         getAs(
             OptimizingProcessMapper.class,
             mapper -> mapper.selectOptimizeTaskMetas(Collections.singletonList(id)));
-    if (CollectionUtils.isEmpty(optimizingTaskMetaList)) {
-      return Collections.emptyList();
+    return toOptimizingTaskInfos(optimizingTaskMetaList);
+  }
+
+  @Override
+  public Pair<List<OptimizingTaskInfo>, Integer> getOptimizingTaskInfos(
+      AmoroTable<?> amoroTable, String processId, int limit, int offset) {
+    long id = Long.parseLong(processId);
+    try (Page<OptimizingTaskMeta> page = PageHelper.offsetPage(offset, limit, true)) {
+      List<OptimizingTaskMeta> tasks =
+          getAs(OptimizingProcessMapper.class, mapper -> mapper.selectProcessTaskMetas(id));
+      return Pair.of(toOptimizingTaskInfos(tasks), (int) page.getTotal());
     }
+  }
+
+  private List<OptimizingTaskInfo> toOptimizingTaskInfos(
+      List<OptimizingTaskMeta> optimizingTaskMetaList) {
     return optimizingTaskMetaList.stream()
         .map(
             taskMeta ->

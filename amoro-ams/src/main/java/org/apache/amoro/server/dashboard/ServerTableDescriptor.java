@@ -143,11 +143,11 @@ public class ServerTableDescriptor extends PersistentBase {
         amoroTable, type, processCategory, status, limit, offset);
   }
 
-  public List<OptimizingTaskInfo> getOptimizingProcessTaskInfos(
-      TableIdentifier tableIdentifier, String processId) {
+  public Pair<List<OptimizingTaskInfo>, Integer> getOptimizingProcessTaskInfos(
+      TableIdentifier tableIdentifier, String processId, int limit, int offset) {
     AmoroTable<?> amoroTable = loadTable(tableIdentifier);
     FormatTableDescriptor formatTableDescriptor = formatDescriptorMap.get(amoroTable.format());
-    return formatTableDescriptor.getOptimizingTaskInfos(amoroTable, processId);
+    return formatTableDescriptor.getOptimizingTaskInfos(amoroTable, processId, limit, offset);
   }
 
   public Map<String, String> getTableProcessTypes(
