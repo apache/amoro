@@ -21,6 +21,7 @@ package org.apache.amoro.formats.hudi;
 import org.apache.amoro.AmoroTable;
 import org.apache.amoro.FormatCatalog;
 import org.apache.amoro.NoSuchDatabaseException;
+import org.apache.amoro.NoSuchTableException;
 import org.apache.amoro.hive.CachedHiveClientPool;
 import org.apache.amoro.hive.HMSClient;
 import org.apache.amoro.hive.HiveTableTypeUtil;
@@ -170,12 +171,12 @@ public class HudiHiveCatalog implements FormatCatalog {
 
   @Override
   public AmoroTable<?> loadTable(String database, String table) {
-    Optional<Table> hoodieHiveTable = loadHoodieHiveTable(database, table);
-    if (!hoodieHiveTable.isPresent()) {
-      throw new NoSuchDatabaseException(
-          "Hoodie table: " + database + "." + table + " dose not exists");
-    }
-    Table hiveTable = hoodieHiveTable.get();
+    Table hiveTable =
+        loadHoodieHiveTable(database, table)
+            .orElseThrow(
+                () ->
+                    new NoSuchTableException(
+                        "Hudi table " + database + "." + table + " not found"));
     String tableLocation = hiveTable.getSd().getLocation();
     HoodieJavaEngineContext context = new HoodieJavaEngineContext(metaStore.getConfiguration());
     HoodieWriteConfig config =
