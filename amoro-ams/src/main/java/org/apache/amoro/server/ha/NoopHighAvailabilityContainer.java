@@ -18,7 +18,6 @@
 
 package org.apache.amoro.server.ha;
 
-import org.apache.amoro.client.AmsServerInfo;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -51,15 +50,5 @@ public class NoopHighAvailabilityContainer implements HighAvailabilityContainer 
   @Override
   public boolean hasLeadership() {
     return false;
-  }
-
-  @Override
-  public AmsServerInfo getTableServiceServerInfo() {
-    return null;
-  }
-
-  @Override
-  public AmsServerInfo getOptimizingServiceServerInfo() {
-    return null;
   }
 }

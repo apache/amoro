@@ -38,6 +38,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import org.apache.amoro.client.AmsServerInfo;
 import org.apache.amoro.config.Configurations;
 import org.apache.amoro.exception.BucketAssignStoreException;
+import org.apache.amoro.server.table.TableService;
 import org.apache.iceberg.common.DynFields;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -63,6 +64,8 @@ public class TestAmoroServiceContainer {
       DynFields.builder().hiddenImpl(AmoroServiceContainer.class, "selfServerInfo").build();
   private static final DynFields.UnboundField<Configurations> SERVICE_CONFIG_FIELD =
       DynFields.builder().hiddenImpl(AmoroServiceContainer.class, "serviceConfig").build();
+  private static final DynFields.UnboundField<TableService> TABLE_SERVICE_FIELD =
+      DynFields.builder().hiddenImpl(AmoroServiceContainer.class, "tableService").build();
 
   private boolean originalMasterSlaveMode;
 
@@ -138,6 +141,45 @@ public class TestAmoroServiceContainer {
 
     assertSame(startupFailure, thrown);
     verify(amsAssignService).stop();
+    assertEquals(FOLLOWER, serviceContainer.getHaState());
+  }
+
+  /** Gaining and losing leadership is forwarded to the table service, which owns the tasks. */
+  @Test
+  public void testLeaderServicesStartAndStopTableLeaderTasks() throws Exception {
+    AmoroServiceContainer serviceContainer = mockServiceContainer(INITIALIZING);
+    MASTER_SLAVE_MODE_FIELD.asStatic().set(true);
+    TableService tableService = mock(TableService.class);
+    TABLE_SERVICE_FIELD.bind(serviceContainer).set(tableService);
+    doCallRealMethod().when(serviceContainer).startLeaderServices();
+    doCallRealMethod().when(serviceContainer).stopLeaderServices();
+
+    serviceContainer.startLeaderServices();
+
+    verify(tableService).startLeaderTasks();
+    assertEquals(LEADER, serviceContainer.getHaState());
+
+    serviceContainer.stopLeaderServices();
+
+    verify(tableService).stopLeaderTasks();
+    assertEquals(FOLLOWER, serviceContainer.getHaState());
+  }
+
+  /** The leader tasks are stopped even when the leader services fail to start. */
+  @Test
+  public void testFailedLeaderServiceStartupStopsTableLeaderTasks() throws Exception {
+    AmoroServiceContainer serviceContainer = mockServiceContainer(INITIALIZING);
+    TableService tableService = mock(TableService.class);
+    TABLE_SERVICE_FIELD.bind(serviceContainer).set(tableService);
+    IllegalStateException startupFailure =
+        new IllegalStateException("Failed to start leader service");
+    doThrow(startupFailure).when(tableService).startLeaderTasks();
+    doCallRealMethod().when(serviceContainer).startLeaderServices();
+    doCallRealMethod().when(serviceContainer).stopLeaderServices();
+
+    assertThrows(IllegalStateException.class, serviceContainer::startLeaderServices);
+
+    verify(tableService).stopLeaderTasks();
     assertEquals(FOLLOWER, serviceContainer.getHaState());
   }
 
