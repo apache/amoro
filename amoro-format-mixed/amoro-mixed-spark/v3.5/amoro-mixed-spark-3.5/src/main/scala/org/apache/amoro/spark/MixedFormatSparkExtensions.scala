@@ -41,6 +41,7 @@ class MixedFormatSparkExtensions extends (SparkSessionExtensions => Unit) {
     extensions.injectResolutionRule { _ => MixedFormatAlignRowLevelCommandAssignments }
     extensions.injectResolutionRule { spark => RewriteMixedFormatMergeIntoTable(spark) }
 
+    extensions.injectPostHocResolutionRule(_ => RemoveMixedFormatUpdateTarget)
     extensions.injectPostHocResolutionRule(spark => RewriteMixedFormatCommand(spark))
 
     // mixed-format optimizer rules

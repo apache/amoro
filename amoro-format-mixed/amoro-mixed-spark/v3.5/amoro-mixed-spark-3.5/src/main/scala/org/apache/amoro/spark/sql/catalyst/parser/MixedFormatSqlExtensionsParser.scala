@@ -31,15 +31,16 @@ import org.apache.iceberg.spark.source.SparkTable
 import org.apache.spark.sql.{AnalysisException, SparkSession}
 import org.apache.spark.sql.amoro.parser.MixedFormatSqlExtendAstBuilder
 import org.apache.spark.sql.catalyst.{FunctionIdentifier, SQLConfHelper, TableIdentifier}
-import org.apache.spark.sql.catalyst.analysis.{EliminateSubqueryAliases, UnresolvedRelation}
+import org.apache.spark.sql.catalyst.analysis.{EliminateSubqueryAliases, PlanWithUnresolvedIdentifier, UnresolvedRelation}
 import org.apache.spark.sql.catalyst.expressions.Expression
 import org.apache.spark.sql.catalyst.parser.{ParseException, ParserInterface}
 import org.apache.spark.sql.catalyst.plans.logical._
 import org.apache.spark.sql.catalyst.trees.Origin
 import org.apache.spark.sql.connector.catalog.{Table, TableCatalog}
+import org.apache.spark.sql.execution.command.ExplainCommand
 import org.apache.spark.sql.types.{DataType, StructType}
 
-import org.apache.amoro.spark.sql.catalyst.plans.UnresolvedMergeIntoMixedFormatTable
+import org.apache.amoro.spark.sql.catalyst.plans.{MixedFormatUpdateTarget, UnresolvedMergeIntoMixedFormatTable}
 import org.apache.amoro.spark.sql.parser._
 import org.apache.amoro.spark.table.MixedSparkTable
 import org.apache.amoro.spark.util.MixedFormatSparkUtils
@@ -166,7 +167,7 @@ class MixedFormatSqlExtensionsParser(delegate: ParserInterface) extends ParserIn
       val parsedPlan = delegate.parsePlan(sqlText)
       parsedPlan match {
         case p =>
-          replaceMergeIntoCommands(p)
+          markUpdateTargets(replaceMergeIntoCommands(p))
       }
     }
   }
@@ -186,6 +187,21 @@ class MixedFormatSqlExtensionsParser(delegate: ParserInterface) extends ParserIn
         cond,
         matchedActions,
         notMatchedActions)
+  }
+
+  private def markUpdateTargets(plan: LogicalPlan): LogicalPlan = plan resolveOperatorsDown {
+    case u: UpdateTable => u.copy(table = markUpdateTarget(u.table))
+    // EXPLAIN keeps the explained plan outside its children
+    case e: ExplainCommand => e.copy(logicalPlan = markUpdateTargets(e.logicalPlan))
+  }
+
+  private def markUpdateTarget(table: LogicalPlan): LogicalPlan = table match {
+    case UnresolvedMixedFormatTable(aliasedTable) => MixedFormatUpdateTarget(aliasedTable)
+    case a: SubqueryAlias => a.copy(child = markUpdateTarget(a.child))
+    // the name in an IDENTIFIER clause is only known during analysis
+    case p: PlanWithUnresolvedIdentifier =>
+      p.copy(planBuilder = (name, children) => markUpdateTarget(p.planBuilder(name, children)))
+    case other => other
   }
 
   object UnresolvedIcebergTable {

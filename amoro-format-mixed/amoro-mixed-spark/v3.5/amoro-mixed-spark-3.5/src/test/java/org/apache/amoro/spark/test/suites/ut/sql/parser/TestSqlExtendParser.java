@@ -20,7 +20,11 @@ package org.apache.amoro.spark.test.suites.ut.sql.parser;
 
 import org.apache.amoro.shade.guava32.com.google.common.collect.Lists;
 import org.apache.amoro.spark.sql.catalyst.parser.MixedFormatSqlExtensionsParser;
+import org.apache.amoro.spark.sql.catalyst.plans.MixedFormatUpdateTarget;
+import org.apache.amoro.spark.test.MixedTableTestBase;
+import org.apache.amoro.spark.test.SparkTestContext;
 import org.apache.amoro.spark.test.utils.ScalaTestUtil;
+import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.catalyst.analysis.UnresolvedIdentifier;
 import org.apache.spark.sql.catalyst.parser.AbstractSqlParser;
 import org.apache.spark.sql.catalyst.parser.AstBuilder;
@@ -28,6 +32,7 @@ import org.apache.spark.sql.catalyst.parser.ParseException;
 import org.apache.spark.sql.catalyst.plans.logical.CreateTable;
 import org.apache.spark.sql.catalyst.plans.logical.CreateTableAsSelect;
 import org.apache.spark.sql.catalyst.plans.logical.LogicalPlan;
+import org.apache.spark.sql.catalyst.plans.logical.UpdateTable;
 import org.apache.spark.sql.execution.SparkSqlParser;
 import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.types.StructType;
@@ -41,7 +46,7 @@ import scala.collection.Seq;
 import java.util.List;
 import java.util.stream.Stream;
 
-public class TestSqlExtendParser {
+public class TestSqlExtendParser extends MixedTableTestBase {
 
   private final MixedFormatSqlExtensionsParser parser =
       new MixedFormatSqlExtensionsParser(
@@ -159,5 +164,60 @@ public class TestSqlExtendParser {
     LogicalPlan expectQuery = sparkSqlParser.parsePlan(asSelectBody);
 
     Assertions.assertEquals(expectQuery, ctasQuery);
+  }
+
+  public static Stream<Arguments> testUpdateTarget() {
+    return Stream.of(
+        Arguments.of(
+            SparkTestContext.SparkCatalogNames.MIXED_ICEBERG,
+            "(id int, data string, primary key(id)) using mixed_iceberg",
+            true),
+        Arguments.of(
+            SparkTestContext.SparkCatalogNames.MIXED_HIVE,
+            "(id int, data string) using mixed_hive",
+            true),
+        Arguments.of(
+            SparkTestContext.SparkCatalogNames.MIXED_ICEBERG,
+            "(id int, data string) using mixed_iceberg",
+            false),
+        Arguments.of(
+            SparkTestContext.SparkCatalogNames.UNIFIED_ICEBERG,
+            "(id int, data string) using iceberg",
+            false),
+        Arguments.of(
+            SparkTestContext.SparkCatalogNames.UNIFIED_PAIMON,
+            "(id int, data string) using paimon",
+            false),
+        Arguments.of(SparkTestContext.SparkCatalogNames.MIXED_ICEBERG, null, false));
+  }
+
+  @ParameterizedTest
+  @MethodSource
+  public void testUpdateTarget(String catalog, String tableDDL, boolean expectMarked) {
+    setCurrentCatalog(catalog);
+    if (!unifiedCatalog().databaseExists(database())) {
+      unifiedCatalog().createDatabase(database());
+    }
+    if (tableDDL != null) {
+      sql("create table " + target() + tableDDL);
+    }
+    // the parser looks up the target with the active session, as SparkSession#sql sets it
+    SparkSession.setActiveSession(spark());
+    MixedFormatSqlExtensionsParser updateParser =
+        new MixedFormatSqlExtensionsParser(sparkSqlParser);
+
+    for (String alias : new String[] {"", " as t"}) {
+      String sqlText =
+          "update " + catalog + "." + target() + alias + " set data = 'd' where id = 1";
+      UpdateTable expected = (UpdateTable) sparkSqlParser.parsePlan(sqlText);
+      if (expectMarked) {
+        expected =
+            expected.copy(
+                new MixedFormatUpdateTarget(expected.table()),
+                expected.assignments(),
+                expected.condition());
+      }
+      Assertions.assertEquals(expected, updateParser.parsePlan(sqlText));
+    }
   }
 }
